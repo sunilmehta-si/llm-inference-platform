@@ -155,8 +155,8 @@ runtime is installed separately by Homebrew; its version belongs in every benchm
 GitHub Actions runs these checks and builds the gateway image. Image publishing is manual:
 
 ```bash
-docker build -t ghcr.io/sunilmehta-si/llm-inference-platform:0.1.0 .
-docker push ghcr.io/sunilmehta-si/llm-inference-platform:0.1.0
+docker build -t ghcr.io/sunilmehta-si/llm-inference-platform:0.2.0 .
+docker push ghcr.io/sunilmehta-si/llm-inference-platform:0.2.0
 ```
 
 ## Kubernetes and NVIDIA deployment

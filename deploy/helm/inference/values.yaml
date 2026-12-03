@@ -1,5 +1,5 @@
 gateway:
-  image: ghcr.io/sunilmehta-si/llm-inference-platform:0.1.0
+  image: ghcr.io/sunilmehta-si/llm-inference-platform:0.2.0
   # Create this Secret outside Helm; it must contain GATEWAY_API_KEY.
   existingSecret: ""
   backendUrl: ""
