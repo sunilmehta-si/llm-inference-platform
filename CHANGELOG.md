@@ -6,6 +6,8 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ### Changed
 - pydantic 2.14.4 with pydantic-core 2.50.5, the version it pins (was 2.14.2 and 2.50.2), both 17 days old.
+- Dependabot moves pydantic and pydantic-core in one pull request; ignoring pydantic-core had left its pydantic
+  update unable to install.
 
 ## [0.2.0] - 2026-12-03
 
