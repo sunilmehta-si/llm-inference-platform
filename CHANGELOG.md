@@ -4,6 +4,9 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+- pydantic 2.14.4 with pydantic-core 2.50.5, the version it pins (was 2.14.2 and 2.50.2), both 17 days old.
+
 ## [0.2.0] - 2026-12-03
 
 Security fixes in the image, a pinned base image, and a CI check of the dependency versions against known
