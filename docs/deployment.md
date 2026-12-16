@@ -2,18 +2,18 @@
 
 The chart supports a gateway-only deployment or a gateway with one NVIDIA vLLM engine.
 It is a blueprint for a Linux cluster; the Mac demo executes model inference natively.
-Rendering a chart validates its structure, not GPU availability or runtime correctness.
+CI installs the chart on kind with a stub in place of vLLM; nothing here has run on an NVIDIA node.
 
 ## Prerequisites
 
 - A Linux Kubernetes cluster with NVIDIA drivers and a working device plugin/GPU Operator.
 - A node with enough GPU memory for the selected checkpoint plus KV cache and runtime overhead.
 - A default storage class for the model-cache PVC.
-- A built gateway image accessible to the cluster.
+- Access to `ghcr.io` for the gateway image, or an image of your own set as `gateway.image`.
 - Engine image and model license reviewed for your intended use. The chart pins vLLM v0.34.0 by digest;
   on 16 December 2026 the OSV database listed no known vulnerability for it.
 
-Build/push the gateway image using the README instructions. Create a local Kubernetes Secret
+Create a local Kubernetes Secret
 from the private configuration without putting its value in shell history or Helm values:
 
 ```bash

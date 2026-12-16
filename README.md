@@ -154,12 +154,12 @@ separate smoke/benchmark run, recorded in `benchmarks/`.
 `requirements-tested.txt` pins the validated gateway/test dependency versions. The native model
 runtime is installed separately by Homebrew; its version belongs in every benchmark report.
 
-GitHub Actions runs these checks and builds the gateway image. Image publishing is manual:
+GitHub Actions runs these checks, starts the local monitoring stack, and installs the Helm chart on a kind
+cluster with a [stub engine](scripts/stub_engine.py) in place of the GPU one ([`e2e/kind.sh`](e2e/kind.sh)):
+the network policy, a key rotated in place, and an answer that survives a rollout are checked there.
 
-```bash
-docker build -t ghcr.io/sunilmehta-si/llm-inference-platform:0.2.0 .
-docker push ghcr.io/sunilmehta-si/llm-inference-platform:0.2.0
-```
+A `v*` tag publishes the gateway image for amd64 and arm64 to `ghcr.io/sunilmehta-si/llm-inference-platform`,
+with a provenance attestation, and a release with the packaged chart.
 
 ## Kubernetes and NVIDIA deployment
 
@@ -168,8 +168,8 @@ uses a model cache PVC and shared-memory volume. This profile needs a Linux GPU 
 drivers/device-plugin support and sufficient VRAM; it does not turn local Docker/Kubernetes
 into an Apple GPU inference runtime.
 
-The gateway image must be built and made available before deploying. Helm rendering is
-validated locally; NVIDIA execution must be validated on actual NVIDIA hardware before claiming
+The chart's default image is the one its release publishes; for a commit of your own, build it and set
+`gateway.image`. NVIDIA execution must be validated on actual NVIDIA hardware before claiming
 CUDA performance or production readiness.
 
 ## Engineering decisions
