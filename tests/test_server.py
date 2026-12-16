@@ -1,0 +1,79 @@
+"""The gateway as it runs: uvicorn, real sockets, and the stub engine behind it."""
+
+import json
+import socket
+import threading
+import time
+from contextlib import contextmanager
+
+import httpx
+import pytest
+import uvicorn
+from support import HEADERS, MODEL, PAYLOAD, STREAM, metric, settings
+
+from gateway.app import create_app
+from scripts.stub_engine import Engine
+
+
+@contextmanager
+def running(delay=0.0, **changes):
+    engine = Engine(("127.0.0.1", 0), MODEL, delay)
+    threading.Thread(target=engine.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{engine.server_port}"
+    app = create_app(settings(backend_url=url, **changes))
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    until(lambda: server.started)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    try:
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
+            yield client, engine
+    finally:
+        server.should_exit = True
+        thread.join(5)
+        engine.shutdown()
+
+
+def until(condition, seconds=5):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "still not true after waiting"
+        time.sleep(0.01)
+
+
+def raw_request(client, body):
+    """Send a chat request on a bare socket and return it, to read or drop as the test likes."""
+    data = json.dumps(body).encode()
+    connection = socket.create_connection((client.base_url.host, client.base_url.port))
+    head = (
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: gateway\r\n"
+        f"Authorization: {HEADERS['Authorization']}\r\n"
+        f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n"
+    )
+    connection.sendall(head.encode() + data)
+    return connection
+
+
+def test_answers_over_http_plain_and_streamed():
+    with running() as (client, engine):
+        assert client.get("/readyz").status_code == 200
+        plain = client.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS).json()
+        assert plain["choices"][0]["message"]["content"] == "Answer to: hello"
+        text = client.post("/v1/chat/completions", json=STREAM, headers=HEADERS).text
+        assert text.endswith("data: [DONE]\n\n")
+        assert engine.stats == {"requests": 2, "running": 0, "abandoned": 0}
+
+
+@pytest.mark.parametrize("body", [STREAM])
+def test_clients_that_leave_free_their_slots_and_stop_the_model(body):
+    long = {**body, "messages": [{"role": "user", "content": "word " * 400}]}
+    with running(delay=0.02, max_inflight=2) as (client, engine):
+        for _ in range(3):
+            pair = [raw_request(client, long) for _ in range(2)]
+            until(lambda: metric(client, "llm_inflight") == 2)
+            for connection in pair:
+                connection.close()
+            until(lambda: metric(client, "llm_inflight") == 0)
+        until(lambda: engine.stats["running"] == 0)
+        assert metric(client, 'llm_requests_total{outcome="cancelled"}') == 6
