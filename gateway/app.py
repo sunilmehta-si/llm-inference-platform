@@ -15,7 +15,7 @@ from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, gene
 from pydantic import BaseModel, ConfigDict, Field
 
 from gateway.config import Settings
-from gateway.protocol import StreamMonitor
+from gateway.protocol import StreamMonitor, as_dict, as_list, reported
 
 logger = logging.getLogger("gateway")
 
@@ -221,11 +221,9 @@ def create_app(settings: Settings | None = None, transport=None):
                 if not body.stream:
                     raw = await upstream.aread()
                     result = json.loads(raw)
-                    if result.get("error") or not result.get("choices"):
+                    if as_dict(result).get("error") or not as_list(as_dict(result).get("choices")):
                         raise ValueError("Invalid backend response")
-                    count = (result.get("usage") or {}).get("completion_tokens", 0)
-                    if isinstance(count, int) and count >= 0:
-                        tokens.inc(count)
+                    tokens.inc(reported(result, "completion_tokens"))
                     outcome = "success"
                     return JSONResponse(result)
             if "text/event-stream" not in upstream.headers.get("content-type", ""):
