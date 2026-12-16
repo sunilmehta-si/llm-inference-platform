@@ -1,6 +1,20 @@
 import json
 
 
+def as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def as_list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def reported(message: dict, field: str) -> int:
+    """A token count from a response's `usage`, or 0 when the backend reported no usable one."""
+    count = as_dict(message.get("usage")).get(field)
+    return count if type(count) is int and count >= 0 else 0
+
+
 class StreamMonitor:
     """Inspect SSE without equating chunks or words to model tokens."""
 
@@ -26,13 +40,15 @@ class StreamMonitor:
             if not data:
                 continue
             message = json.loads(data)
-            if message.get("error"):
-                self.failed = True
-            usage = message.get("usage") or {}
-            tokens = usage.get("completion_tokens")
-            if isinstance(tokens, int) and tokens >= 0:
-                self.completion_tokens = tokens
-            for choice in message.get("choices", []):
-                delta = choice.get("delta") or {}
-                if delta.get("content") or delta.get("reasoning_content"):
-                    self.has_content = True
+            if not isinstance(message, dict):
+                raise ValueError("Upstream SSE message is not an object")
+            self.inspect(message)
+
+    def inspect(self, message: dict):
+        if message.get("error"):
+            self.failed = True
+        self.completion_tokens = reported(message, "completion_tokens") or self.completion_tokens
+        for choice in as_list(message.get("choices")):
+            delta = as_dict(as_dict(choice).get("delta"))
+            if delta.get("content") or delta.get("reasoning_content"):
+                self.has_content = True
