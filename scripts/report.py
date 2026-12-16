@@ -3,18 +3,23 @@
 import json
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1] / "benchmarks"
+HEADER = """\
+| Concurrency | Successful requests | Aggregate tokens/s | TTFT p50 (ms) | TTFT p95 (ms) \
+| Completion p95 (s) |
+|---|---|---|---|---|---|
+"""
 
-def main():
-    import matplotlib
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    root = Path("benchmarks")
-    reports = [json.loads((root / f"mac-concurrency-{n}.json").read_text()) for n in (1, 4)]
+def recorded():
+    reports = [json.loads((ROOT / f"mac-concurrency-{n}.json").read_text()) for n in (1, 4)]
     for field in ("model", "model_revision", "backend", "hardware"):
         if reports[0][field] != reports[1][field]:
             raise SystemExit(f"Cannot compare runs with different {field}")
+    return reports
+
+
+def table(reports) -> str:
     rows = []
     for report in reports:
         summary = report["summary"]
@@ -26,6 +31,16 @@ def main():
             f"| {summary['ttft_p95_seconds'] * 1000:.1f} "
             f"| {summary['latency_p95_seconds']:.2f} |"
         )
+    return HEADER + "\n".join(rows)
+
+
+def main():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    reports = recorded()
     throughput = [r["summary"]["aggregate_output_tokens_per_second"] for r in reports]
     ttft = [r["summary"]["ttft_p95_seconds"] * 1000 for r in reports]
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.4), layout="constrained")
@@ -47,8 +62,8 @@ def main():
         ax.spines[["top", "right"]].set_visible(False)
         ax.bar_label(bars, labels=[f"{v:.1f}" for v in values], padding=6, fontsize=11)
     fig.suptitle("Apple M5 Pro / Qwen2.5 7B / 4-bit / vLLM-Metal", fontsize=15)
-    fig.savefig(root / "comparison.png", dpi=180)
-    fig.savefig(root / "comparison.svg")
+    fig.savefig(ROOT / "comparison.png", dpi=180)
+    fig.savefig(ROOT / "comparison.svg")
     plt.close(fig)
     header = f"""# Measured GPU inference on Apple M5 Pro
 
@@ -58,12 +73,10 @@ Checkpoint revision: `{reports[0]["model_revision"]}`.
 
 ![Measured throughput and first-token latency](comparison.png)
 
-| Concurrency | Success | Tokens/s | TTFT p50 (ms) | TTFT p95 (ms) | Completion p95 (s) |
-|---|---|---|---|---|---|
 """
     text = (
         header
-        + "\n".join(rows)
+        + table(reports)
         + """
 
 Both runs use 12 measured requests, two warmup requests, the same four short prompts,
@@ -91,7 +104,7 @@ make report
 ```
 """
     )
-    (root / "README.md").write_text(text)
+    (ROOT / "README.md").write_text(text)
     print("Generated benchmark table, PNG, and SVG from the two raw reports")
 
 
