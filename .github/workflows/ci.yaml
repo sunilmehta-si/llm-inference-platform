@@ -35,6 +35,16 @@ jobs:
           ! grep -qE "[0-9]+ skipped" "$RUNNER_TEMP/pytest.txt"
       - run: make helm-check
       - run: make alerts-check
+      - name: The local monitoring stack starts and loads the dashboard
+        run: |
+          make observability
+          for _ in $(seq 60); do
+            curl -sf localhost:3000/api/dashboards/uid/llm-inference > "$RUNNER_TEMP/board.json" && break
+            sleep 2
+          done
+          python -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["dashboard"]["panels"]), "panels")' "$RUNNER_TEMP/board.json"
+          curl -sf localhost:9090/api/v1/rules | python -c 'import json, sys; rules = [r["name"] for g in json.load(sys.stdin)["data"]["groups"] for r in g["rules"]]; print(rules); assert len(rules) == 5'
+          make stop-observability
   kind:
     # The image, and the chart on a real cluster with a stub in place of the GPU engine.
     runs-on: ubuntu-24.04
