@@ -16,6 +16,7 @@ from prometheus_client import generate_latest
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.datastructures import Headers, MutableHeaders
 
+from gateway import __version__
 from gateway.admission import Admission, Rejected
 from gateway.config import Settings
 from gateway.errors import HANDLERS, ApiError, invalid_request
@@ -235,7 +236,7 @@ def create_app(settings: Settings | None = None, transport=None):
 
     app = FastAPI(
         title="LLM Inference Platform",
-        version="0.2.0",
+        version=__version__,
         lifespan=lifespan,
         exception_handlers=HANDLERS,
     )

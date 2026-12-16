@@ -10,6 +10,7 @@ import time
 import httpx
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
+from gateway import __version__
 from gateway.protocol import StreamMonitor
 
 logger = logging.getLogger("gateway")
@@ -66,6 +67,8 @@ class Telemetry:
             (0.01, 0.1, 0.5, 1, 2, 5, 10, 30, 60),
         )
 
+        build = Gauge("llm_build_info", "Always 1", ["version"], registry=registry)
+        build.labels(__version__).set(1)
         self.model_ready = Gauge(
             "llm_model_ready",
             "1 if the last /readyz found the model served, 0 if not",
