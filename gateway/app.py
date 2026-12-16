@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import math
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -16,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from gateway.admission import Admission, Rejected
 from gateway.config import Settings
 from gateway.errors import HANDLERS, ApiError, invalid_request
 from gateway.errors import body as error_body
@@ -162,10 +162,8 @@ def create_app(settings: Settings | None = None, transport=None):
         registry=registry,
     )
     tokens = Counter("llm_completion_tokens_total", "Backend-reported tokens", registry=registry)
-    active = 0
-    bucket_tokens = float(settings.requests_per_minute)
-    bucket_updated = time.monotonic()
-    lock = asyncio.Lock()
+    admission = Admission(settings.max_inflight, settings.requests_per_minute)
+    inflight.set_function(lambda: admission.active)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -232,33 +230,14 @@ def create_app(settings: Settings | None = None, transport=None):
                 401, "invalid_api_key", "Invalid bearer token", {"WWW-Authenticate": "Bearer"}
             )
 
-    async def admit():
-        nonlocal active, bucket_tokens, bucket_updated
-        async with lock:
-            now = time.monotonic()
-            bucket_tokens = min(
-                settings.requests_per_minute,
-                bucket_tokens + (now - bucket_updated) * settings.requests_per_minute / 60,
-            )
-            bucket_updated = now
-            if active >= settings.max_inflight:
-                rejected.labels("capacity").inc()
-                raise ApiError(429, "capacity", "Inference capacity reached", {"Retry-After": "1"})
-            if bucket_tokens < 1:
-                rejected.labels("rate").inc()
-                retry = math.ceil((1 - bucket_tokens) * 60 / settings.requests_per_minute)
-                raise ApiError(
-                    429, "rate_limited", "Rate limit reached", {"Retry-After": str(retry)}
-                )
-            bucket_tokens -= 1
-            active += 1
-            inflight.inc()
-
-    async def release():
-        nonlocal active
-        async with lock:
-            active -= 1
-            inflight.dec()
+    def admit():
+        try:
+            admission.enter()
+        except Rejected as refused:
+            rejected.labels(refused.reason).inc()
+            code = {"rate": "rate_limited"}.get(refused.reason, refused.reason)
+            headers = {"Retry-After": str(refused.retry_after)}
+            raise ApiError(429, code, refused.message, headers) from None
 
     @app.get("/healthz")
     async def health():
@@ -298,7 +277,7 @@ def create_app(settings: Settings | None = None, transport=None):
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
             rejected.labels("invalid").inc()
             raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
-        await admit()
+        admit()
         start = time.monotonic()
         upstream = None
         owns_slot = True
@@ -366,7 +345,7 @@ def create_app(settings: Settings | None = None, transport=None):
                     yield b"data: [DONE]\n\n"
                 finally:
                     await upstream.aclose()
-                    await release()
+                    admission.leave()
                     requests.labels(stream_outcome).inc()
                     latency.labels("stream").observe(time.monotonic() - start)
                     logger.info("inference mode=stream outcome=%s", stream_outcome)
@@ -394,7 +373,7 @@ def create_app(settings: Settings | None = None, transport=None):
             if owns_slot:
                 if upstream is not None:
                     await upstream.aclose()
-                await release()
+                admission.leave()
                 requests.labels(outcome).inc()
                 latency.labels(mode).observe(time.monotonic() - start)
                 logger.info("inference mode=%s outcome=%s", mode, outcome)
