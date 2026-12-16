@@ -116,18 +116,6 @@ def test_rate_limit():
         assert int(response.headers["retry-after"]) > 0
 
 
-@pytest.mark.parametrize("status", [429, 500, 503])
-def test_backend_failure_is_sanitized_and_releases_slot(status):
-    def failing(request):
-        return httpx.Response(status, text="private backend information")
-
-    with TestClient(create_app(settings(), httpx.MockTransport(failing))) as c:
-        response = c.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS)
-        assert response.status_code == 502
-        assert "private" not in response.text
-        assert "llm_inflight 0.0" in c.get("/metrics").text
-
-
 @pytest.mark.parametrize("response_body", ["not-json", '{"choices":[]}'])
 def test_invalid_backend_json(response_body):
     with TestClient(

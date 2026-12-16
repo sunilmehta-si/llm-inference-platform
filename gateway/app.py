@@ -19,6 +19,16 @@ from gateway.protocol import StreamMonitor, as_dict, as_list, reported
 
 logger = logging.getLogger("gateway")
 
+# The backend's answers that are about the request or the moment, not about a fault. Its 401 and 403
+# are not here: the client's key was accepted, so they mean the gateway is set up wrong.
+REFUSED = {400, 404, 413, 422}
+BUSY = {429, 503}
+
+
+def retry_after(upstream: httpx.Response) -> str:
+    value = upstream.headers.get("retry-after", "")
+    return value if value.isascii() and value.isdigit() else "1"
+
 
 class Message(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -217,6 +227,19 @@ def create_app(settings: Settings | None = None, transport=None):
                     client.build_request("POST", "/v1/chat/completions", json=payload),
                     stream=True,
                 )
+                if upstream.status_code in REFUSED:
+                    outcome = "refused"
+                    raise HTTPException(
+                        400,
+                        "The model server refused the request; the usual reason is a prompt and "
+                        "max_tokens that do not fit the model's context",
+                    )
+                if upstream.status_code in BUSY:
+                    raise HTTPException(
+                        503,
+                        "The model server is busy",
+                        headers={"Retry-After": retry_after(upstream)},
+                    )
                 upstream.raise_for_status()
                 if not body.stream:
                     raw = await upstream.aread()
