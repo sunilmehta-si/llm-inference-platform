@@ -233,7 +233,8 @@ def create_app(settings: Settings | None = None, transport=None):
 
             async def stream():
                 stream_outcome = "cancelled"
-                monitor = StreamMonitor()
+                wants_usage = bool((body.stream_options or {}).get("include_usage"))
+                monitor = StreamMonitor(keep_usage=wants_usage)
                 observed_ttft = False
                 try:
                     remaining = max(0.001, settings.request_timeout - (time.monotonic() - start))

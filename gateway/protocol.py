@@ -24,7 +24,9 @@ class StreamMonitor:
 
     LIMIT = 1024 * 1024
 
-    def __init__(self):
+    def __init__(self, keep_usage=True):
+        self.keep_usage = keep_usage
+        self.drop = False
         self.buffer = b""
         self.event = []
         self.held = 0
@@ -43,8 +45,9 @@ class StreamMonitor:
             if line.startswith(b"data:"):
                 self.read(line[5:].strip())
             elif not line.strip():
-                out += self.event
-                self.event, self.held = [], 0
+                if not self.drop:
+                    out += self.event
+                self.event, self.held, self.drop = [], 0, False
         if self.held + len(self.buffer) > self.LIMIT:
             raise ValueError("Upstream SSE event exceeded limit")
         return b"".join(out)
@@ -65,6 +68,8 @@ class StreamMonitor:
     def inspect(self, message: dict):
         if message.get("error"):
             self.failed = True
+        if not self.keep_usage and message.get("usage") and not message.get("choices"):
+            self.drop = True
         self.completion_tokens = reported(message, "completion_tokens") or self.completion_tokens
         for choice in as_list(message.get("choices")):
             delta = as_dict(as_dict(choice).get("delta"))

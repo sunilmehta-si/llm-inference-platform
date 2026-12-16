@@ -4,7 +4,7 @@ import json
 
 import httpx
 import pytest
-from support import DONE, HELLO, ROLE, STREAM, USAGE, chat, metric, serve, sse
+from support import DONE, HELLO, ROLE, STREAM, USAGE, chat, event, metric, serve, sse
 
 
 @pytest.mark.parametrize("data", [b"data: not json\n\n", b"data: [1]\n\n", b"data: 3\n\n"])
@@ -60,3 +60,18 @@ def test_a_cut_off_json_tail_is_a_failed_stream():
     with serve(lambda r: sse(HELLO, b'data: {"choices":[{"del')) as c:
         assert "Backend stream failed" in chat(c, STREAM).text
         assert metric(c, 'llm_requests_total{outcome="error"}') == 1
+
+
+def test_usage_is_sent_only_to_a_client_that_asked_for_it():
+    for asked in (None, {"include_usage": False}, {"include_usage": True}):
+        with serve() as c:
+            text = chat(c, {**STREAM, "stream_options": asked}).text
+            assert ('"usage"' in text) is bool(asked and asked["include_usage"])
+            assert events(text)[-1] == "[DONE]"
+            assert metric(c, "llm_completion_tokens_total") == 2  # counted either way
+
+
+def test_an_event_with_both_text_and_usage_is_never_dropped():
+    both = event({"choices": [{"delta": {"content": "x"}}], "usage": {"completion_tokens": 1}})
+    with serve(lambda r: sse(both, DONE)) as c:
+        assert '"content": "x"' in chat(c, STREAM).text
