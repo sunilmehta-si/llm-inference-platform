@@ -1,5 +1,6 @@
 """The Helm chart as it renders, for both profiles."""
 
+import json
 import re
 import shutil
 import subprocess
@@ -156,3 +157,26 @@ def test_the_downloaded_weights_outlive_the_release():
     assert "storageClassName" not in claim["spec"]
     fast = render("engine.storageClass=fast", nvidia=True)["PersistentVolumeClaim", "models"]
     assert fast["spec"]["storageClassName"] == "fast"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "gateway.maxInFlight=8",  # a capital F: was ignored
+        "gateway.maxInflight=0",
+        "gateway.requestTimeoutSeconds=2m",
+        "gateway.backendUrl=engine:8001",
+        "engine.enabled=yes",
+        "engnie.enabled=true",
+    ],
+)
+def test_a_mistyped_value_stops_the_install(value):
+    run = helm("--set", "gateway.existingSecret=key", "--set", value)
+    assert run.returncode and "schema" in run.stderr
+
+
+def test_the_schema_knows_every_value_there_is():
+    schema = json.loads((CHART / "values.schema.json").read_text())["properties"]
+    values = yaml.safe_load((CHART / "values.yaml").read_text())
+    for part in ("gateway", "engine"):
+        assert set(values[part]) == set(schema[part]["properties"])
