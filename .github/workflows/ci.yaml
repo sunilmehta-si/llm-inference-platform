@@ -66,3 +66,18 @@ jobs:
           k get pods -o wide || true
           k get events --sort-by=.lastTimestamp | tail -40 || true
           for pod in $(k get pods -o name); do echo "=== $pod"; k logs "$pod" --tail=60 || true; done
+  arm64:
+    # The release publishes an arm64 image as well; this is where it is built and started before that.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t llm-inference-platform:arm64 .
+      - name: It starts read-only, as another user, and answers
+        run: |
+          docker run -d --name gateway --read-only --cap-drop ALL -p 127.0.0.1:8000:8000 \
+            -e GATEWAY_API_KEY=made-up-for-this-ci-run-0000 llm-inference-platform:arm64
+          for _ in $(seq 30); do curl -sf localhost:8000/healthz && break; sleep 1; done
+          curl -sf localhost:8000/metrics | grep llm_build_info
+          docker stop --time 20 gateway
+          test "$(docker inspect -f '{{.State.ExitCode}}' gateway)" = 0
