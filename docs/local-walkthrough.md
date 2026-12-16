@@ -132,7 +132,8 @@ sequenceDiagram
 ```
 
 The gateway returns `401` for an invalid key, `400/422` for rejected input, `413` for an oversized
-body, `429` for rate/capacity limits, `502` for upstream failures, and `504` for upstream timeout.
+body, `429` for rate/capacity limits, `503` when the engine is busy, `502` for upstream failures, and
+`504` for upstream timeout. A prompt that does not fit the context is a `400`.
 After streaming starts, errors appear in the SSE stream because HTTP headers are already sent.
 
 ## 7. Start and check monitoring

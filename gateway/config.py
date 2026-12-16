@@ -1,46 +1,69 @@
+import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields
 from urllib.parse import urlparse
+
+
+def env(name: str, default=None, secret=False):
+    """A setting read from the environment variable `name`; its type comes from the annotation.
+
+    A number must be positive, unless its default is 0, which then means no such limit.
+    """
+    return field(default=default, metadata={"env": name, "secret": secret}, repr=not secret)
 
 
 @dataclass(frozen=True)
 class Settings:
-    api_key: str
-    backend_url: str = "http://127.0.0.1:8001"
-    model: str = "mlx-community/Qwen2.5-7B-Instruct-4bit"
-    max_inflight: int = 4
-    requests_per_minute: int = 60
-    request_timeout: float = 120
-    max_body_bytes: int = 65536
-    max_output_tokens: int = 512
+    api_key: str = env("GATEWAY_API_KEY", "", secret=True)
+    api_keys_file: str = env("API_KEYS_FILE", "")
+    backend_url: str = env("BACKEND_URL", "http://127.0.0.1:8001")
+    backend_api_key: str = env("BACKEND_API_KEY", "", secret=True)
+    model: str = env("MODEL_ID", "mlx-community/Qwen2.5-7B-Instruct-4bit")
+    max_inflight: int = env("MAX_INFLIGHT", 4)
+    max_inflight_per_key: int = env("MAX_INFLIGHT_PER_KEY", 0)
+    max_queued: int = env("MAX_QUEUED", 0)
+    queue_timeout: float = env("QUEUE_TIMEOUT_SECONDS", 5)
+    requests_per_minute: int = env("REQUESTS_PER_MINUTE", 60)
+    tokens_per_minute: int = env("TOKENS_PER_MINUTE", 0)
+    request_timeout: float = env("REQUEST_TIMEOUT_SECONDS", 120)
+    max_body_bytes: int = env("MAX_BODY_BYTES", 65536)
+    body_timeout: float = env("BODY_TIMEOUT_SECONDS", 10)
+    max_output_tokens: int = env("MAX_OUTPUT_TOKENS", 512)
 
     def __post_init__(self):
-        if len(self.api_key) < 24 or self.api_key.startswith("replace-with-"):
+        if not self.api_key and not self.api_keys_file:
+            raise ValueError("Set GATEWAY_API_KEY or API_KEYS_FILE")
+        if self.api_key and (len(self.api_key) < 24 or self.api_key.startswith("replace-with-")):
             raise ValueError("GATEWAY_API_KEY must contain at least 24 characters")
         url = urlparse(self.backend_url)
         if url.scheme not in {"http", "https"} or not url.hostname or url.username:
             raise ValueError("BACKEND_URL must be an HTTP(S) URL without credentials")
         if url.path not in {"", "/"} or url.query or url.fragment:
             raise ValueError("BACKEND_URL must be an origin without a path, query, or fragment")
-        for value in (
-            self.max_inflight,
-            self.requests_per_minute,
-            self.request_timeout,
-            self.max_body_bytes,
-            self.max_output_tokens,
-        ):
-            if value <= 0:
-                raise ValueError("Limits and timeouts must be positive")
+        key = self.backend_api_key
+        if not key.isascii() or not key.isprintable() or key != key.strip():
+            raise ValueError("BACKEND_API_KEY must be printable ASCII with no space around it")
+        if not self.model.strip():
+            raise ValueError("MODEL_ID must name the model the backend serves")
+        for item in fields(self):
+            value = getattr(self, item.name)
+            if item.type not in (int, float) or (value == 0 and item.default == 0):
+                continue
+            if not (math.isfinite(value) and value > 0):
+                raise ValueError(f"{item.metadata['env']} must be a positive number, got {value}")
 
     @classmethod
     def from_env(cls):
-        return cls(
-            api_key=os.environ.get("GATEWAY_API_KEY", ""),
-            backend_url=os.environ.get("BACKEND_URL", cls.backend_url).rstrip("/"),
-            model=os.environ.get("MODEL_ID", cls.model),
-            max_inflight=int(os.environ.get("MAX_INFLIGHT", "4")),
-            requests_per_minute=int(os.environ.get("REQUESTS_PER_MINUTE", "60")),
-            request_timeout=float(os.environ.get("REQUEST_TIMEOUT_SECONDS", "120")),
-            max_body_bytes=int(os.environ.get("MAX_BODY_BYTES", "65536")),
-            max_output_tokens=int(os.environ.get("MAX_OUTPUT_TOKENS", "512")),
-        )
+        values = {}
+        for item in fields(cls):
+            name = item.metadata["env"]
+            if name not in os.environ:
+                continue
+            try:
+                values[item.name] = item.type(os.environ[name])
+            except ValueError:
+                kind = "a whole number" if item.type is int else "a number"
+                raise ValueError(f"{name} must be {kind}, got {os.environ[name]!r}") from None
+        if "backend_url" in values:
+            values["backend_url"] = values["backend_url"].rstrip("/")
+        return cls(**values)

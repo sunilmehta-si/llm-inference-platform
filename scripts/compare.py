@@ -1,0 +1,64 @@
+"""Compare two benchmark reports: python -m scripts.compare before.json after.json
+
+Prints a Markdown table. Reports of another model, machine or workload are refused unless that is
+what is being compared: --across backend,hardware
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+# Summary field, its name, how to show it, and whether more of it is better.
+MEASURES = (
+    ("aggregate_output_tokens_per_second", "Output tokens/s", 1, 2, True),
+    ("ttft_p50_seconds", "TTFT p50 (ms)", 1000, 1, False),
+    ("ttft_p95_seconds", "TTFT p95 (ms)", 1000, 1, False),
+    ("seconds_per_output_token_p50", "Time per output token p50 (ms)", 1000, 1, False),
+    ("latency_p95_seconds", "Completion p95 (s)", 1, 2, False),
+)
+SAME = ("model", "model_revision", "backend", "hardware", "configuration")
+
+
+def differences(before, after):
+    return [field for field in SAME if before.get(field) != after.get(field)]
+
+
+def compare(before, after) -> str:
+    lines = ["| Measure | Before | After | Change |", "|---|---|---|---|"]
+    ok = "successful_requests"
+    done = [f"{r['summary'][ok]}/{r['configuration']['requests']}" for r in (before, after)]
+    lines.append(f"| Successful requests | {done[0]} | {done[1]} | |")
+    for field, name, scale, digits, more_is_better in MEASURES:
+        old, new = before["summary"].get(field), after["summary"].get(field)
+        if not old or new is None:  # not measured by an older version, or no usage reported
+            continue
+        change = (new - old) / old
+        word = "better" if (change > 0) == more_is_better else "worse"
+        verdict = f"{change:+.1%} {word}" if abs(change) >= 0.0005 else "same"
+        lines.append(
+            f"| {name} | {old * scale:.{digits}f} | {new * scale:.{digits}f} | {verdict} |"
+        )
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("--across", default="", help="fields that may differ: " + ",".join(SAME))
+    args = parser.parse_args()
+    before, after = (json.loads(path.read_text()) for path in (args.before, args.after))
+    unexpected = set(differences(before, after)) - set(args.across.split(","))
+    if unexpected:
+        sys.exit(
+            f"The reports differ in {', '.join(sorted(unexpected))}; "
+            "name these in --across if that is the comparison"
+        )
+    print(compare(before, after))
+    if before["configuration"]["requests"] < 100:
+        print("\nA few requests from one run: repeat both before trusting a small change.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,182 @@
+"""The Helm chart as it renders, for both profiles."""
+
+import json
+import re
+import shutil
+import subprocess
+from dataclasses import fields
+from pathlib import Path
+
+import pytest
+import yaml
+
+from gateway.config import Settings
+
+CHART = Path(__file__).resolve().parents[1] / "deploy/helm/inference"
+pytestmark = pytest.mark.skipif(not shutil.which("helm"), reason="helm is not installed")
+
+
+def helm(*arguments):
+    command = ["helm", "template", "inference", str(CHART), *arguments]
+    return subprocess.run(command, capture_output=True, text=True)
+
+
+def render(*values, nvidia=False):
+    """The chart's objects by (kind, name without the release prefix)."""
+    profile = ["-f", str(CHART / "values-nvidia.yaml")] if nvidia else []
+    sets = [part for value in ("gateway.existingSecret=key", *values) for part in ("--set", value)]
+    run = helm(*profile, *sets)
+    assert run.returncode == 0, run.stderr
+    objects = [document for document in yaml.safe_load_all(run.stdout) if document]
+    return {(o["kind"], o["metadata"]["name"].removeprefix("inference-")): o for o in objects}
+
+
+def pod(objects, name):
+    return objects["Deployment", name]["spec"]["template"]["spec"]
+
+
+def container(objects, name):
+    return pod(objects, name)["containers"][0]
+
+
+def flag(args, name):
+    return args[args.index(name) + 1]
+
+
+def test_the_gateway_profile_has_no_engine():
+    assert {name for _, name in render()} == {"gateway"}
+    assert ("Deployment", "engine") in render(nvidia=True)
+
+
+def test_the_engine_image_is_pinned_and_gets_the_model_first():
+    engine = container(render(nvidia=True), "engine")
+    assert re.fullmatch(r"vllm/vllm-openai:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", engine["image"])
+    # The image runs `vllm serve`, which takes the model as its first argument.
+    assert engine["args"][0] == "Qwen/Qwen2.5-7B-Instruct" and "--model" not in engine["args"]
+
+
+def env(objects, name="gateway"):
+    return {item["name"]: item.get("value") for item in container(objects, name)["env"]}
+
+
+def test_every_gateway_setting_can_be_set_and_is_one():
+    got = env(render("gateway.env.MAX_QUEUED=8", "gateway.requestTimeoutSeconds=30"))
+    assert (got["MAX_QUEUED"], got["REQUEST_TIMEOUT_SECONDS"]) == ("8", "30")
+    assert set(got) <= {item.metadata["env"] for item in fields(Settings)}
+
+
+def test_engine_limits_come_from_the_values():
+    args = container(
+        render(
+            "engine.maxModelLen=8192", "engine.maxNumSeqs=16", "engine.revision=abc", nvidia=True
+        ),
+        "engine",
+    )["args"]
+    assert flag(args, "--max-model-len") == "8192" and flag(args, "--max-num-seqs") == "16"
+    assert flag(args, "--revision") == "abc"
+    default = container(render(nvidia=True), "engine")
+    assert "--revision" not in default["args"]
+    assert default["resources"]["limits"]["nvidia.com/gpu"] == "1"
+
+
+def test_a_rollout_gives_every_request_its_deadline():
+    for seconds in (30, 600):
+        objects = render(f"gateway.requestTimeoutSeconds={seconds}")
+        pause = int(container(objects, "gateway")["lifecycle"]["preStop"]["exec"]["command"][1])
+        grace = pod(objects, "gateway")["terminationGracePeriodSeconds"]
+        assert grace > seconds + 1 + pause  # 1: what python -m gateway adds before it gives up
+
+
+def test_one_key_or_a_file_of_keys():
+    assert "API_KEYS_FILE" not in env(render())
+    objects = render("gateway.existingSecret=", "gateway.apiKeysSecret=clients")
+    assert "GATEWAY_API_KEY" not in env(objects)
+    (mount,) = container(objects, "gateway")["volumeMounts"]
+    assert env(objects)["API_KEYS_FILE"].rpartition("/")[0] == mount["mountPath"]
+    assert "subPath" not in mount
+    assert pod(objects, "gateway")["volumes"][0]["secret"]["secretName"] == "clients"
+    refused = helm()
+    assert refused.returncode and "gateway.existingSecret" in refused.stderr
+
+
+def secret_of(objects, name, variable):
+    (item,) = [e for e in container(objects, name)["env"] if e["name"] == variable]
+    return item["valueFrom"]["secretKeyRef"]
+
+
+def test_the_engine_and_the_gateway_share_the_engines_key():
+    objects = render("engine.apiKeySecret=engine", "engine.huggingFaceSecret=hf", nvidia=True)
+    expected = {"name": "engine", "key": "VLLM_API_KEY"}
+    assert secret_of(objects, "engine", "VLLM_API_KEY") == expected
+    assert secret_of(objects, "gateway", "BACKEND_API_KEY") == expected
+    assert secret_of(objects, "engine", "HF_TOKEN") == {"name": "hf", "key": "HF_TOKEN"}
+    for name in ("engine", "gateway"):
+        assert not {"VLLM_API_KEY", "BACKEND_API_KEY", "HF_TOKEN"} & set(
+            env(render(nvidia=True), name)
+        )
+
+
+def test_only_the_gateway_reaches_the_engine():
+    objects = render(nvidia=True)
+    policy = objects["NetworkPolicy", "engine"]["spec"]
+    labels = {
+        name: objects["Deployment", name]["spec"]["template"]["metadata"]["labels"]
+        for name in ("engine", "gateway")
+    }
+    assert policy["podSelector"]["matchLabels"] == labels["engine"]
+    (rule,) = policy["ingress"]
+    assert rule["from"] == [{"podSelector": {"matchLabels": labels["gateway"]}}]
+    assert rule["ports"] == [{"port": container(objects, "engine")["ports"][0]["containerPort"]}]
+    monitoring = "engine.metricsFrom[0].namespaceSelector.matchLabels.team=ops"
+    both = render(monitoring, nvidia=True)["NetworkPolicy", "engine"]["spec"]["ingress"][0]["from"]
+    assert both[1] == {"namespaceSelector": {"matchLabels": {"team": "ops"}}}
+    assert ("NetworkPolicy", "engine") not in render("engine.networkPolicy=false", nvidia=True)
+
+
+def test_both_pods_give_up_what_they_do_not_need():
+    objects = render(nvidia=True)
+    for name in ("engine", "gateway"):
+        assert pod(objects, name)["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+        assert pod(objects, name)["automountServiceAccountToken"] is False
+        context = container(objects, name)["securityContext"]
+        assert context["allowPrivilegeEscalation"] is False
+        assert context["capabilities"] == {"drop": ["ALL"]}
+
+
+def test_a_dead_engine_is_restarted_and_a_loading_one_is_not():
+    engine = container(render(nvidia=True), "engine")
+    live, start = engine["livenessProbe"], engine["startupProbe"]
+    assert live["httpGet"]["path"] == "/health"
+    assert live["periodSeconds"] * live["failureThreshold"] >= 60
+    assert start["periodSeconds"] * start["failureThreshold"] >= 1800  # liveness waits for this
+
+
+def test_the_downloaded_weights_outlive_the_release():
+    claim = render(nvidia=True)["PersistentVolumeClaim", "models"]
+    assert claim["metadata"]["annotations"] == {"helm.sh/resource-policy": "keep"}
+    assert "storageClassName" not in claim["spec"]
+    fast = render("engine.storageClass=fast", nvidia=True)["PersistentVolumeClaim", "models"]
+    assert fast["spec"]["storageClassName"] == "fast"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "gateway.maxInFlight=8",  # a capital F: was ignored
+        "gateway.maxInflight=0",
+        "gateway.requestTimeoutSeconds=2m",
+        "gateway.backendUrl=engine:8001",
+        "engine.enabled=yes",
+        "engnie.enabled=true",
+    ],
+)
+def test_a_mistyped_value_stops_the_install(value):
+    run = helm("--set", "gateway.existingSecret=key", "--set", value)
+    assert run.returncode and "schema" in run.stderr
+
+
+def test_the_schema_knows_every_value_there_is():
+    schema = json.loads((CHART / "values.schema.json").read_text())["properties"]
+    values = yaml.safe_load((CHART / "values.yaml").read_text())
+    for part in ("gateway", "engine"):
+        assert set(values[part]) == set(schema[part]["properties"])

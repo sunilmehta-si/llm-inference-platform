@@ -1,15 +1,43 @@
 gateway:
-  image: ghcr.io/sunilmehta-si/llm-inference-platform:0.2.0
+  image: ghcr.io/sunilmehta-si/llm-inference-platform:0.3.0
   # Create this Secret outside Helm; it must contain GATEWAY_API_KEY.
   existingSecret: ""
+  # Or, and as well: a Secret with a key named api-keys, holding a name:key line for each client. A
+  # change reaches the running gateway in about a minute.
+  apiKeysSecret: ""
   backendUrl: ""
   model: Qwen/Qwen2.5-7B-Instruct
   maxInflight: 4
   requestsPerMinute: 60
+  requestTimeoutSeconds: 120
+  # Any other setting of the gateway by its variable (see .env.example), such as MAX_QUEUED: 8.
+  env: {}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: "1", memory: 512Mi}
 engine:
   enabled: false
-  image: vllm/vllm-openai:v0.11.0
+  image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
   model: Qwen/Qwen2.5-7B-Instruct
+  # A Secret with VLLM_API_KEY: the engine then asks for it and the gateway sends it.
+  apiKeySecret: ""
+  # Let only the gateway in, if the cluster's network enforces policies. Add Prometheus, if it scrapes
+  # the engine: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
+  networkPolicy: true
+  metricsFrom: []
+  # A Secret with HF_TOKEN, for a model that needs one to download.
+  huggingFaceSecret: ""
+  # A commit of the model repository; empty follows its default branch.
+  revision: ""
+  # The context in tokens, and how many requests run at once; gateway.maxInflight should not be lower.
+  maxModelLen: 4096
+  maxNumSeqs: 4
+  extraArgs: []
+  resources:
+    requests: {cpu: "2", memory: 8Gi, nvidia.com/gpu: "1"}
+    limits: {cpu: "8", memory: 24Gi, nvidia.com/gpu: "1"}
   storageSize: 30Gi
+  # Empty uses the cluster's default class.
+  storageClass: ""
   nodeSelector: {}
   tolerations: []

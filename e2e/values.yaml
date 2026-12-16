@@ -1,0 +1,19 @@
+# The chart as shipped, but for the two images built by e2e/kind.sh and an engine that needs no GPU.
+gateway:
+  image: llm-inference-platform:e2e
+  existingSecret: ""
+  apiKeysSecret: clients
+  model: stub
+  requestTimeoutSeconds: 90
+engine:
+  enabled: true
+  image: stub-engine:e2e
+  model: stub
+  apiKeySecret: engine
+  extraArgs: [--delay, "0.3"]
+  storageSize: 100Mi
+  nodeSelector: null
+  tolerations: []
+  resources:
+    requests: {cpu: 50m, memory: 64Mi, nvidia.com/gpu: null}
+    limits: {cpu: 500m, memory: 256Mi, nvidia.com/gpu: null}

@@ -1,7 +1,7 @@
 PYTHON ?= python3.13
 VENV := .venv/bin
 
-.PHONY: setup key engine gateway test lint check benchmark observability stop-observability helm-check
+.PHONY: setup key engine gateway test lint check benchmark observability stop-observability helm-check alerts-check
 setup:
 	$(PYTHON) -m venv .venv
 	$(VENV)/python -m pip install -c requirements-tested.txt -e '.[dev]'
@@ -28,6 +28,10 @@ helm-check:
 	helm lint deploy/helm/inference --set gateway.existingSecret=inference-gateway-key
 	helm template inference deploy/helm/inference --set gateway.existingSecret=inference-gateway-key >/dev/null
 	helm template inference deploy/helm/inference -f deploy/helm/inference/values-nvidia.yaml --set gateway.existingSecret=inference-gateway-key >/dev/null
+
+# promtool comes with the Prometheus image that the local stack runs.
+alerts-check:
+	docker compose -f deploy/compose.yaml run --rm --no-deps -v "$(CURDIR)/deploy/prometheus:/rules:ro" --entrypoint promtool prometheus test rules /rules/alerts_test.yaml
 
 benchmark:
 	$(VENV)/python -m scripts.benchmark --backend "$${BACKEND_VERSION:?Set BACKEND_VERSION}" --output benchmarks/local.json

@@ -1,23 +1,45 @@
 import asyncio
 import json
-import logging
-import math
-import secrets
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated, Literal
+from uuid import uuid4
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
-from pydantic import BaseModel, ConfigDict, Field
+from prometheus_client import generate_latest
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from starlette.datastructures import Headers, MutableHeaders
 
+from gateway import __version__
+from gateway.admission import Admission, Rejected
 from gateway.config import Settings
-from gateway.protocol import StreamMonitor
+from gateway.errors import HANDLERS, ApiError, invalid_request
+from gateway.errors import body as error_body
+from gateway.keys import Keys
+from gateway.protocol import StreamMonitor, as_dict, as_list, reported
+from gateway.telemetry import Call, Telemetry, log_to_stderr
 
-logger = logging.getLogger("gateway")
+# The backend's answers that are about the request or the moment, not about a fault. Its 401 and 403
+# are not here: the client's key was accepted, so they mean the gateway is set up wrong.
+STREAM_FAILED = (
+    b"data: "
+    + json.dumps(error_body(502, "model_server_error", "Backend stream failed")).encode()
+    + b"\n\n"
+)
+REFUSED = {400, 404, 413, 422}
+BUSY = {429, 503}
+DEFAULT_MAX_TOKENS = 128
+
+
+def retry_after(upstream: httpx.Response) -> str:
+    value = upstream.headers.get("retry-after", "")
+    return value if value.isascii() and value.isdigit() else "1"
 
 
 class Message(BaseModel):
@@ -26,36 +48,79 @@ class Message(BaseModel):
     content: str = Field(min_length=1, max_length=32000)
 
 
+StopText = Annotated[str, Field(min_length=1, max_length=256)]
+
+
+class ResponseFormat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["text", "json_object"]
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str
     messages: list[Message] = Field(min_length=1, max_length=64)
-    max_tokens: int = Field(default=128, ge=1, le=4096)
+    max_tokens: int | None = Field(default=None, ge=1)
+    max_completion_tokens: int | None = Field(default=None, ge=1)
     temperature: float = Field(default=0.2, ge=0, le=2)
+    top_p: float | None = Field(default=None, gt=0, le=1)
+    stop: StopText | Annotated[list[StopText], Field(min_length=1, max_length=4)] | None = None
+    seed: int | None = Field(default=None, ge=-(2**63), lt=2**63)
+    presence_penalty: float | None = Field(default=None, ge=-2, le=2)
+    frequency_penalty: float | None = Field(default=None, ge=-2, le=2)
+    response_format: ResponseFormat | None = None
+    # SDKs send these; one answer is all the gateway gives, and who the user is stays here.
+    n: Literal[1] | None = Field(default=None, exclude=True)
+    user: str | None = Field(default=None, max_length=256, exclude=True)
     stream: bool = False
     stream_options: dict[str, bool] | None = None
 
+    @model_validator(mode="after")
+    def one_output_limit(self):
+        """OpenAI renamed max_tokens; the model server gets the old name, which all of them know."""
+        new, old = self.max_completion_tokens, self.max_tokens
+        if new is not None:
+            if old is not None and old != new:
+                raise ValueError("max_tokens and max_completion_tokens differ")
+            self.max_tokens, self.max_completion_tokens = new, None
+        return self
+
 
 class BodyLimit:
-    """Enforce body size for both Content-Length and chunked requests."""
+    """Take in a POST body of a bounded size in a bounded time, chunked or not.
 
-    def __init__(self, app, limit):
-        self.app, self.limit = app, limit
+    This comes before the key is checked, so both bounds hold for anyone who can connect.
+    """
+
+    def __init__(self, app, limit, seconds, rejected):
+        self.app, self.limit, self.seconds, self.rejected = app, limit, seconds, rejected
+
+    async def refuse(self, status, code, message, scope, receive, send):
+        self.rejected.labels(code).inc()
+        content = error_body(status, code, message)
+        # The rest of the body is not going to be read, so the connection cannot be used again.
+        response = JSONResponse(content, status, headers={"Connection": "close"})
+        await response(scope, receive, send)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST":
             return await self.app(scope, receive, send)
         body = bytearray()
-        while True:
-            event = await receive()
-            if event["type"] == "http.disconnect":
-                return
-            body.extend(event.get("body", b""))
-            if len(body) > self.limit:
-                response = JSONResponse({"error": "request_body_too_large"}, status_code=413)
-                return await response(scope, receive, send)
-            if not event.get("more_body", False):
-                break
+        try:
+            async with asyncio.timeout(self.seconds):
+                while True:
+                    event = await receive()
+                    if event["type"] == "http.disconnect":
+                        return
+                    body.extend(event.get("body", b""))
+                    if len(body) > self.limit:
+                        text = f"The body is over {self.limit} bytes"
+                        return await self.refuse(413, "body_size", text, scope, receive, send)
+                    if not event.get("more_body", False):
+                        break
+        except TimeoutError:
+            text = f"The body did not arrive within {self.seconds:g} seconds"
+            return await self.refuse(408, "body_timeout", text, scope, receive, send)
         delivered = False
 
         async def replay():
@@ -68,35 +133,99 @@ class BodyLimit:
         await self.app(scope, replay, send)
 
 
+class RequestId:
+    """Name every request: the client's X-Request-ID if it is a plain one, else a new one.
+
+    It is on every response, in the log line, and on the request to the model server.
+    """
+
+    HEADER = "x-request-id"
+    PLAIN = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        given = Headers(scope=scope).get(self.HEADER, "")
+        name = given if self.PLAIN.fullmatch(given) else uuid4().hex
+        scope.setdefault("state", {})["request_id"] = name
+
+        async def named(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)[self.HEADER] = name
+            await send(message)
+
+        await self.app(scope, receive, named)
+
+
+class Fresh:
+    """The answer of an async function, asked again only when it is older than `seconds`."""
+
+    def __init__(self, ask, seconds: float, clock=time.monotonic):
+        self.ask, self.seconds, self.clock = ask, seconds, clock
+        self.lock, self.value, self.asked = asyncio.Lock(), None, None
+
+    async def get(self, *args):
+        async with self.lock:  # those who come while it is being asked share its answer
+            if self.asked is None or self.clock() - self.asked >= self.seconds:
+                self.value = await self.ask(*args)
+                self.asked = self.clock()
+            return self.value
+
+
+class ClientGone(Exception):
+    """The client closed its connection before there was anything to send it."""
+
+
+async def unless_client_leaves(request: Request, work):
+    """Await `work`, or cancel it and raise ClientGone as soon as the client hangs up."""
+
+    async def hang_up():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    working, gone = asyncio.ensure_future(work), asyncio.ensure_future(hang_up())
+    try:
+        await asyncio.wait({working, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if not working.done():
+            raise ClientGone
+        return working.result()
+    finally:
+        working.cancel()
+        gone.cancel()
+        await asyncio.gather(working, gone, return_exceptions=True)
+
+
 def create_app(settings: Settings | None = None, transport=None):
     settings = settings or Settings.from_env()
-    registry = CollectorRegistry()
-    requests = Counter("llm_requests_total", "Completed requests", ["outcome"], registry=registry)
-    rejected = Counter("llm_rejected_total", "Rejected requests", ["reason"], registry=registry)
-    inflight = Gauge("llm_inflight", "Active upstream requests", registry=registry)
-    latency = Histogram(
-        "llm_request_duration_seconds",
-        "Request duration",
-        ["mode"],
-        buckets=(0.1, 0.5, 1, 2, 5, 10, 30, 60, 120),
-        registry=registry,
+    telemetry = Telemetry()
+    rejected = telemetry.rejected
+    keys = Keys(
+        settings.api_key,
+        settings.api_keys_file,
+        on_reload=lambda outcome: telemetry.reloads.labels(outcome).inc(),
     )
-    ttft = Histogram(
-        "llm_ttft_seconds",
-        "Time to first content in a stream",
-        buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30),
-        registry=registry,
+    admission = Admission(
+        settings.max_inflight,
+        settings.requests_per_minute,
+        per_client=settings.max_inflight_per_key,
+        tokens=settings.tokens_per_minute,
+        queue=settings.max_queued,
     )
-    tokens = Counter("llm_completion_tokens_total", "Backend-reported tokens", registry=registry)
-    active = 0
-    bucket_tokens = float(settings.requests_per_minute)
-    bucket_updated = time.monotonic()
-    lock = asyncio.Lock()
+    telemetry.watch(admission)
+
+    engine_key = {}
+    if settings.backend_api_key:
+        engine_key["Authorization"] = f"Bearer {settings.backend_api_key}"
 
     @asynccontextmanager
     async def lifespan(app):
+        log_to_stderr()
         async with httpx.AsyncClient(
             base_url=settings.backend_url,
+            headers=engine_key,
             transport=transport,
             timeout=httpx.Timeout(settings.request_timeout, connect=5),
             limits=httpx.Limits(max_connections=settings.max_inflight + 2),
@@ -105,8 +234,26 @@ def create_app(settings: Settings | None = None, transport=None):
             app.state.client = client
             yield
 
-    app = FastAPI(title="LLM Inference Platform", version="0.2.0", lifespan=lifespan)
-    app.add_middleware(BodyLimit, limit=settings.max_body_bytes)
+    app = FastAPI(
+        title="LLM Inference Platform",
+        version=__version__,
+        lifespan=lifespan,
+        exception_handlers=HANDLERS,
+    )
+    app.add_middleware(
+        BodyLimit,
+        limit=settings.max_body_bytes,
+        seconds=settings.body_timeout,
+        rejected=rejected,
+    )
+
+    app.add_middleware(RequestId)  # added last, so it is outermost and names refusals too
+
+    @app.exception_handler(RequestValidationError)
+    async def count_invalid(request: Request, error: RequestValidationError):
+        rejected.labels("invalid").inc()
+        return await invalid_request(request, error)
+
     app.state.settings = settings
     static = Path(__file__).parent / "static"
     app.mount("/assets", StaticFiles(directory=static), name="assets")
@@ -131,133 +278,163 @@ def create_app(settings: Settings | None = None, transport=None):
         return {"model": settings.model, "max_output_tokens": settings.max_output_tokens}
 
     async def authorize(authorization: str | None = Header(default=None)):
-        supplied = (authorization or "").removeprefix("Bearer ")
-        if (
-            not authorization
-            or not authorization.startswith("Bearer ")
-            or not secrets.compare_digest(
-                supplied.encode(),
-                settings.api_key.encode(),
-            )
-        ):
+        client = keys.client(authorization)
+        if client is None:
             rejected.labels("auth").inc()
-            raise HTTPException(401, "Invalid bearer token", headers={"WWW-Authenticate": "Bearer"})
-
-    async def admit():
-        nonlocal active, bucket_tokens, bucket_updated
-        async with lock:
-            now = time.monotonic()
-            bucket_tokens = min(
-                settings.requests_per_minute,
-                bucket_tokens + (now - bucket_updated) * settings.requests_per_minute / 60,
+            raise ApiError(
+                401, "invalid_api_key", "Invalid bearer token", {"WWW-Authenticate": "Bearer"}
             )
-            bucket_updated = now
-            if active >= settings.max_inflight:
-                rejected.labels("capacity").inc()
-                raise HTTPException(429, "Inference capacity reached", headers={"Retry-After": "1"})
-            if bucket_tokens < 1:
-                rejected.labels("rate").inc()
-                retry = math.ceil((1 - bucket_tokens) * 60 / settings.requests_per_minute)
-                raise HTTPException(429, "Rate limit reached", headers={"Retry-After": str(retry)})
-            bucket_tokens -= 1
-            active += 1
-            inflight.inc()
+        return client
 
-    async def release():
-        nonlocal active
-        async with lock:
-            active -= 1
-            inflight.dec()
+    async def admit(client: str, request: Request):
+        arrived = time.monotonic()
+        try:
+            await unless_client_leaves(request, admission.wait(client, settings.queue_timeout))
+        except Rejected as refused:
+            rejected.labels(refused.reason).inc()
+            code = {"rate": "rate_limited", "tokens": "token_budget"}.get(
+                refused.reason, refused.reason
+            )
+            headers = {"Retry-After": str(refused.retry_after)}
+            raise ApiError(429, code, refused.message, headers) from None
+        finally:
+            if settings.max_queued:
+                telemetry.queue_seconds.observe(time.monotonic() - arrived)
 
     @app.get("/healthz")
     async def health():
         return {"status": "ok"}
 
+    async def look_at_model(client: httpx.AsyncClient) -> str:
+        try:
+            response = await client.get("/v1/models", timeout=5)
+            response.raise_for_status()
+            served = as_list(as_dict(response.json()).get("data"))
+        except (httpx.HTTPError, ValueError):
+            return "backend_unavailable"
+        known = any(as_dict(model).get("id") == settings.model for model in served)
+        return "ready" if known else "model_unavailable"
+
+    readiness = Fresh(look_at_model, seconds=2)
+
     @app.get("/readyz")
     async def ready(request: Request):
-        try:
-            response = await request.app.state.client.get("/v1/models", timeout=5)
-            response.raise_for_status()
-            models = response.json().get("data", [])
-            if not any(model.get("id") == settings.model for model in models):
-                return JSONResponse({"status": "model_unavailable"}, status_code=503)
-            return {"status": "ready", "model": settings.model}
-        except (httpx.HTTPError, ValueError):
-            return JSONResponse({"status": "backend_unavailable"}, status_code=503)
+        """Anyone may ask, so however often it is asked the engine hears it once in two seconds."""
+        status = await readiness.get(request.app.state.client)
+        telemetry.model_ready.set(status == "ready")
+        if status != "ready":
+            return JSONResponse({"status": status}, status_code=503)
+        return {"status": status, "model": settings.model}
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics():
-        return Response(generate_latest(registry), media_type="text/plain; version=0.0.4")
+        return Response(generate_latest(telemetry.registry), media_type="text/plain; version=0.0.4")
 
     @app.get("/v1/models", dependencies=[Depends(authorize)])
     async def models():
         return {"object": "list", "data": [{"id": settings.model, "object": "model"}]}
 
-    @app.post("/v1/chat/completions", dependencies=[Depends(authorize)])
-    async def chat(body: ChatRequest, request: Request):
+    @app.post("/v1/chat/completions")
+    async def chat(body: ChatRequest, request: Request, key: str = Depends(authorize)):
         if body.model != settings.model:
-            raise HTTPException(400, "Model is not configured")
-        if body.max_tokens > settings.max_output_tokens:
-            raise HTTPException(400, "Output token limit exceeded")
+            rejected.labels("model").inc()
+            raise ApiError(404, "model_not_found", "Model is not configured")
+        max_tokens = body.max_tokens or min(DEFAULT_MAX_TOKENS, settings.max_output_tokens)
+        if max_tokens > settings.max_output_tokens:
+            rejected.labels("output_limit").inc()
+            raise ApiError(
+                400, "max_tokens_too_high", f"max_tokens is over {settings.max_output_tokens}"
+            )
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
-            raise HTTPException(400, "Unsupported stream option")
-        await admit()
-        start = time.monotonic()
+            rejected.labels("invalid").inc()
+            raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
+        name = request.state.request_id
+        call = Call(telemetry, name, key, "stream" if body.stream else "json")
+        try:
+            await admit(key, request)
+        except ClientGone:
+            rejected.labels("left_queue").inc()
+            return Response(status_code=499)
         upstream = None
         owns_slot = True
-        mode = "stream" if body.stream else "json"
-        outcome = "error"
+
+        def remaining() -> float:
+            """One deadline from arrival to the last byte, the wait for a slot included."""
+            return max(0.001, settings.request_timeout - call.elapsed)
+
+        async def finish():
+            """Give the slot back and record the outcome, whatever became of the upstream."""
+            try:
+                if upstream is not None:
+                    await upstream.aclose()
+            finally:
+                admission.leave(key)
+                admission.spend(key, call.prompt_tokens + call.completion_tokens)
+                call.end()
+
         try:
-            async with asyncio.timeout(settings.request_timeout):
-                payload = body.model_dump(exclude_none=True)
+            async with asyncio.timeout(remaining()):
+                payload = body.model_dump(exclude_none=True) | {"max_tokens": max_tokens}
                 if body.stream:
                     payload["stream_options"] = {"include_usage": True}
                 client = request.app.state.client
-                upstream = await client.send(
-                    client.build_request("POST", "/v1/chat/completions", json=payload),
-                    stream=True,
+                forwarded = client.build_request(
+                    "POST", "/v1/chat/completions", json=payload, headers={RequestId.HEADER: name}
                 )
+                upstream = await unless_client_leaves(request, client.send(forwarded, stream=True))
+                if upstream.status_code in REFUSED:
+                    call.outcome = "refused"
+                    raise ApiError(
+                        400,
+                        "refused_by_model_server",
+                        "The model server refused the request; the usual reason is a prompt and "
+                        "max_tokens that do not fit the model's context",
+                    )
+                if upstream.status_code in BUSY:
+                    call.reason = "busy"
+                    raise ApiError(
+                        503,
+                        "model_server_busy",
+                        "The model server is busy",
+                        {"Retry-After": retry_after(upstream)},
+                    )
                 upstream.raise_for_status()
                 if not body.stream:
-                    raw = await upstream.aread()
+                    raw = await unless_client_leaves(request, upstream.aread())
                     result = json.loads(raw)
-                    if result.get("error") or not result.get("choices"):
+                    if as_dict(result).get("error") or not as_list(as_dict(result).get("choices")):
                         raise ValueError("Invalid backend response")
-                    count = (result.get("usage") or {}).get("completion_tokens", 0)
-                    if isinstance(count, int) and count >= 0:
-                        tokens.inc(count)
-                    outcome = "success"
+                    call.prompt_tokens = reported(result, "prompt_tokens")
+                    call.completion_tokens = reported(result, "completion_tokens")
+                    call.outcome = "success"
                     return JSONResponse(result)
             if "text/event-stream" not in upstream.headers.get("content-type", ""):
                 raise ValueError("Backend did not return SSE")
 
             async def stream():
-                stream_outcome = "cancelled"
-                monitor = StreamMonitor()
-                observed_ttft = False
+                call.outcome = "cancelled"
+                wants_usage = bool((body.stream_options or {}).get("include_usage"))
+                monitor = StreamMonitor(keep_usage=wants_usage)
                 try:
-                    remaining = max(0.001, settings.request_timeout - (time.monotonic() - start))
-                    async with asyncio.timeout(remaining):
+                    async with asyncio.timeout(remaining()):
                         async for chunk in upstream.aiter_bytes():
-                            monitor.feed(chunk)
-                            if monitor.has_content and not observed_ttft:
-                                ttft.observe(time.monotonic() - start)
-                                observed_ttft = True
-                            yield chunk
+                            whole = monitor.feed(chunk)
+                            call.saw(monitor)
+                            if whole:
+                                yield whole
+                    if last := monitor.finish():
+                        yield last
                     if not monitor.done or monitor.failed:
                         raise ValueError("Incomplete or failed backend stream")
-                    stream_outcome = "success"
-                    tokens.inc(monitor.completion_tokens)
-                except (httpx.HTTPError, TimeoutError, ValueError):
-                    stream_outcome = "error"
-                    yield b'data: {"error":{"message":"Backend stream failed"}}\n\n'
+                    call.outcome = "success"
+                except (httpx.HTTPError, TimeoutError, ValueError) as error:
+                    call.failed(error)
+                    yield STREAM_FAILED
                     yield b"data: [DONE]\n\n"
                 finally:
-                    await upstream.aclose()
-                    await release()
-                    requests.labels(stream_outcome).inc()
-                    latency.labels("stream").observe(time.monotonic() - start)
-                    logger.info("inference mode=stream outcome=%s", stream_outcome)
+                    call.prompt_tokens = monitor.prompt_tokens
+                    call.completion_tokens = monitor.completion_tokens
+                    await finish()
 
             owns_slot = False
             return StreamingResponse(
@@ -268,20 +445,20 @@ def create_app(settings: Settings | None = None, transport=None):
                     "X-Accel-Buffering": "no",
                 },
             )
-        except (TimeoutError, httpx.TimeoutException):
-            raise HTTPException(504, "Backend request timed out") from None
-        except (httpx.HTTPError, ValueError):
-            raise HTTPException(502, "Backend request failed") from None
+        except (TimeoutError, httpx.TimeoutException) as error:
+            call.failed(error)
+            raise ApiError(504, "model_server_timeout", "Backend request timed out") from None
+        except (httpx.HTTPError, ValueError) as error:
+            call.failed(error)
+            raise ApiError(502, "model_server_error", "Backend request failed") from None
+        except ClientGone:
+            call.outcome = "cancelled"
+            return Response(status_code=499)  # nginx's number for this; nobody is there to read it
         except asyncio.CancelledError:
-            outcome = "cancelled"
+            call.outcome = "cancelled"
             raise
         finally:
             if owns_slot:
-                if upstream is not None:
-                    await upstream.aclose()
-                await release()
-                requests.labels(outcome).inc()
-                latency.labels(mode).observe(time.monotonic() - start)
-                logger.info("inference mode=%s outcome=%s", mode, outcome)
+                await finish()
 
     return app
