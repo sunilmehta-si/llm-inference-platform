@@ -239,11 +239,12 @@ def create_app(settings: Settings | None = None, transport=None):
                     remaining = max(0.001, settings.request_timeout - (time.monotonic() - start))
                     async with asyncio.timeout(remaining):
                         async for chunk in upstream.aiter_bytes():
-                            monitor.feed(chunk)
+                            whole = monitor.feed(chunk)
                             if monitor.has_content and not observed_ttft:
                                 ttft.observe(time.monotonic() - start)
                                 observed_ttft = True
-                            yield chunk
+                            if whole:
+                                yield whole
                     if not monitor.done or monitor.failed:
                         raise ValueError("Incomplete or failed backend stream")
                     stream_outcome = "success"

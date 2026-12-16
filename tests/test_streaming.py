@@ -1,7 +1,10 @@
 """What a client sees of a stream, and what the metrics say, when the backend misbehaves."""
 
+import json
+
+import httpx
 import pytest
-from support import DONE, HELLO, ROLE, STREAM, chat, metric, serve, sse
+from support import DONE, HELLO, ROLE, STREAM, USAGE, chat, metric, serve, sse
 
 
 @pytest.mark.parametrize("data", [b"data: not json\n\n", b"data: [1]\n\n", b"data: 3\n\n"])
@@ -22,3 +25,25 @@ def test_an_odd_but_harmless_event_does_not_break_the_stream(message):
     with serve(lambda r: sse(HELLO, b"data: " + message + b"\n\n", DONE)) as c:
         assert "Backend stream failed" not in chat(c, STREAM).text
         assert metric(c, 'llm_requests_total{outcome="success"}') == 1
+
+
+def events(text):
+    """The payload of every complete event a client would parse."""
+    return [block[5:].strip() for block in text.split("\n\n") if block.startswith("data:")]
+
+
+def test_an_error_event_is_not_glued_to_half_an_event():
+    with serve(
+        lambda r: sse(HELLO, b'data: {"choices":[{"del', error=httpx.ReadError("gone"))
+    ) as c:
+        got = events(chat(c, STREAM).text)
+        assert [json.loads(e) for e in got[:-1]][-1]["error"]["message"] == "Backend stream failed"
+        assert got[-1] == "[DONE]"
+
+
+def test_events_split_anywhere_reach_the_client_unchanged():
+    body = ROLE + HELLO + USAGE + DONE
+    asked = {**STREAM, "stream_options": {"include_usage": True}}
+    with serve(lambda r: sse(*(body[i : i + 1] for i in range(len(body))))) as c:
+        assert chat(c, asked).content == body
+        assert metric(c, "llm_completion_tokens_total") == 2
