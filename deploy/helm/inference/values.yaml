@@ -8,7 +8,7 @@ gateway:
   requestsPerMinute: 60
 engine:
   enabled: false
-  image: vllm/vllm-openai:v0.11.0
+  image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
   model: Qwen/Qwen2.5-7B-Instruct
   storageSize: 30Gi
   nodeSelector: {}

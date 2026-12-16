@@ -5,6 +5,9 @@ on:
   pull_request:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash  # with pipefail, so a failure before a pipe is one
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -24,9 +27,12 @@ jobs:
           chmod +x "$RUNNER_TEMP/osv-scanner"
           "$RUNNER_TEMP/osv-scanner" scan source --lockfile requirements.txt:requirements-tested.txt
       - run: ruff check . && ruff format --check .
-      - run: python -m pytest -q
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: {version: v3.22.1}
+      - name: Tests (a skipped one fails the build)
+        run: |
+          python -m pytest -q -rs | tee "$RUNNER_TEMP/pytest.txt"
+          ! grep -qE "[0-9]+ skipped" "$RUNNER_TEMP/pytest.txt"
       - run: make helm-check
   container:
     runs-on: ubuntu-latest
