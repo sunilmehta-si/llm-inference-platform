@@ -76,3 +76,11 @@ def test_engine_limits_come_from_the_values():
     default = container(render(nvidia=True), "engine")
     assert "--revision" not in default["args"]
     assert default["resources"]["limits"]["nvidia.com/gpu"] == "1"
+
+
+def test_a_rollout_gives_every_request_its_deadline():
+    for seconds in (30, 600):
+        objects = render(f"gateway.requestTimeoutSeconds={seconds}")
+        pause = int(container(objects, "gateway")["lifecycle"]["preStop"]["exec"]["command"][1])
+        grace = pod(objects, "gateway")["terminationGracePeriodSeconds"]
+        assert grace > seconds + 1 + pause  # 1: what python -m gateway adds before it gives up
