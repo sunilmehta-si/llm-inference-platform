@@ -2,6 +2,9 @@ gateway:
   image: ghcr.io/sunilmehta-si/llm-inference-platform:0.2.0
   # Create this Secret outside Helm; it must contain GATEWAY_API_KEY.
   existingSecret: ""
+  # Or, and as well: a Secret with a key named api-keys, holding a name:key line for each client. A
+  # change reaches the running gateway in about a minute.
+  apiKeysSecret: ""
   backendUrl: ""
   model: Qwen/Qwen2.5-7B-Instruct
   maxInflight: 4

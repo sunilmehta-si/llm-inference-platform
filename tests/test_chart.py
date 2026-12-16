@@ -84,3 +84,15 @@ def test_a_rollout_gives_every_request_its_deadline():
         pause = int(container(objects, "gateway")["lifecycle"]["preStop"]["exec"]["command"][1])
         grace = pod(objects, "gateway")["terminationGracePeriodSeconds"]
         assert grace > seconds + 1 + pause  # 1: what python -m gateway adds before it gives up
+
+
+def test_one_key_or_a_file_of_keys():
+    assert "API_KEYS_FILE" not in env(render())
+    objects = render("gateway.existingSecret=", "gateway.apiKeysSecret=clients")
+    assert "GATEWAY_API_KEY" not in env(objects)
+    (mount,) = container(objects, "gateway")["volumeMounts"]
+    assert env(objects)["API_KEYS_FILE"].rpartition("/")[0] == mount["mountPath"]
+    assert "subPath" not in mount
+    assert pod(objects, "gateway")["volumes"][0]["secret"]["secretName"] == "clients"
+    refused = helm()
+    assert refused.returncode and "gateway.existingSecret" in refused.stderr

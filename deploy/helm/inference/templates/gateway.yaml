@@ -22,11 +22,15 @@ spec:
             preStop:
               exec: {command: [sleep, "5"]}
           env:
+            {{- if .Values.gateway.existingSecret }}
             - name: GATEWAY_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "Set gateway.existingSecret" .Values.gateway.existingSecret }}
-                  key: GATEWAY_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.gateway.existingSecret }}, key: GATEWAY_API_KEY}}
+            {{- else if not .Values.gateway.apiKeysSecret }}
+            {{- fail "Set gateway.existingSecret (one key) or gateway.apiKeysSecret (a key per client)" }}
+            {{- end }}
+            {{- if .Values.gateway.apiKeysSecret }}
+            - {name: API_KEYS_FILE, value: /etc/gateway/api-keys}
+            {{- end }}
             - name: BACKEND_URL
               value: {{ default (printf "http://%s-engine:8001" .Release.Name) .Values.gateway.backendUrl | quote }}
             - {name: MODEL_ID, value: {{ .Values.gateway.model | quote }}}
@@ -47,6 +51,13 @@ spec:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+          {{- if .Values.gateway.apiKeysSecret }}
+          # The directory, not the file (subPath): only then does a changed Secret reach the pod.
+          volumeMounts: [{name: api-keys, mountPath: /etc/gateway, readOnly: true}]
+      volumes:
+        - name: api-keys
+          secret: {secretName: {{ .Values.gateway.apiKeysSecret }}}
+          {{- end }}
 ---
 apiVersion: v1
 kind: Service

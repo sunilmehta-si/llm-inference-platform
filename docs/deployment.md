@@ -28,6 +28,18 @@ helm upgrade --install inference deploy/helm/inference \
   --set gateway.existingSecret=inference-gateway-key
 ```
 
+For a key per client, put `name:key` lines in a file and mount them instead:
+
+```bash
+kubectl create secret generic inference-clients --from-file=api-keys=./api-keys
+helm upgrade --install inference deploy/helm/inference \
+  -f deploy/helm/inference/values-nvidia.yaml \
+  --set gateway.apiKeysSecret=inference-clients
+```
+
+To rotate, change the Secret. The kubelet updates the mounted file within about a minute and the gateway
+reads it again without a restart.
+
 Only run these commands in your intended cluster/namespace. No cluster provisioning or GPU
 workload deployment is performed automatically by project setup.
 
