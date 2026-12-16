@@ -12,6 +12,7 @@ def env(name: str, default=None):
 @dataclass(frozen=True)
 class Settings:
     api_key: str = env("GATEWAY_API_KEY", "")
+    api_keys_file: str = env("API_KEYS_FILE", "")
     backend_url: str = env("BACKEND_URL", "http://127.0.0.1:8001")
     model: str = env("MODEL_ID", "mlx-community/Qwen2.5-7B-Instruct-4bit")
     max_inflight: int = env("MAX_INFLIGHT", 4)
@@ -21,7 +22,9 @@ class Settings:
     max_output_tokens: int = env("MAX_OUTPUT_TOKENS", 512)
 
     def __post_init__(self):
-        if len(self.api_key) < 24 or self.api_key.startswith("replace-with-"):
+        if not self.api_key and not self.api_keys_file:
+            raise ValueError("Set GATEWAY_API_KEY or API_KEYS_FILE")
+        if self.api_key and (len(self.api_key) < 24 or self.api_key.startswith("replace-with-")):
             raise ValueError("GATEWAY_API_KEY must contain at least 24 characters")
         url = urlparse(self.backend_url)
         if url.scheme not in {"http", "https"} or not url.hostname or url.username:

@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,6 +18,7 @@ from gateway.admission import Admission, Rejected
 from gateway.config import Settings
 from gateway.errors import HANDLERS, ApiError, invalid_request
 from gateway.errors import body as error_body
+from gateway.keys import Keys
 from gateway.protocol import StreamMonitor, as_dict, as_list, reported
 
 logger = logging.getLogger("gateway")
@@ -162,6 +162,7 @@ def create_app(settings: Settings | None = None, transport=None):
         registry=registry,
     )
     tokens = Counter("llm_completion_tokens_total", "Backend-reported tokens", registry=registry)
+    keys = Keys(settings.api_key, settings.api_keys_file)
     admission = Admission(settings.max_inflight, settings.requests_per_minute)
     inflight.set_function(lambda: admission.active)
 
@@ -216,19 +217,13 @@ def create_app(settings: Settings | None = None, transport=None):
         return {"model": settings.model, "max_output_tokens": settings.max_output_tokens}
 
     async def authorize(authorization: str | None = Header(default=None)):
-        supplied = (authorization or "").removeprefix("Bearer ")
-        if (
-            not authorization
-            or not authorization.startswith("Bearer ")
-            or not secrets.compare_digest(
-                supplied.encode(),
-                settings.api_key.encode(),
-            )
-        ):
+        client = keys.client(authorization)
+        if client is None:
             rejected.labels("auth").inc()
             raise ApiError(
                 401, "invalid_api_key", "Invalid bearer token", {"WWW-Authenticate": "Bearer"}
             )
+        return client
 
     def admit():
         try:

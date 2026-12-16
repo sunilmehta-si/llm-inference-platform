@@ -239,7 +239,7 @@ def test_fragmented_sse_and_no_word_count_estimates():
 
 
 def test_settings_require_secret():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="GATEWAY_API_KEY or API_KEYS_FILE"):
         Settings(api_key="")
 
 
