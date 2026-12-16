@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import platform
+import random
 import statistics
 import subprocess
 import time
@@ -41,9 +42,23 @@ def hardware():
     return result
 
 
+def arrivals(requests, rate, seed):
+    """When each request is sent, in seconds: a Poisson process of `rate` a second."""
+    chance, now, times = random.Random(seed), 0.0, []
+    for _ in range(requests):
+        times.append(now)
+        now += chance.expovariate(rate)
+    return times
+
+
+def per_token(first, last, tokens):
+    """Seconds between tokens after the first; None when fewer than two were reported."""
+    return (last - first) / (tokens - 1) if tokens and tokens > 1 else None
+
+
 async def one(client, args, index):
     start = time.perf_counter()
-    first = None
+    first = last = None
     monitor = StreamMonitor()
     record = {"index": index, "success": False, "completion_tokens": None}
     try:
@@ -64,6 +79,8 @@ async def one(client, args, index):
                 monitor.feed(chunk)
                 if monitor.has_content and first is None:
                     first = time.perf_counter() - start
+                if monitor.done and last is None:
+                    last = time.perf_counter() - start
         if not monitor.done or monitor.failed or first is None:
             raise ValueError("incomplete_or_failed_stream")
         record.update(success=True, completion_tokens=monitor.completion_tokens or None)
@@ -73,6 +90,9 @@ async def one(client, args, index):
             record["http_status"] = error.response.status_code
     duration = time.perf_counter() - start
     record.update(duration_seconds=duration, ttft_seconds=first)
+    record["seconds_per_output_token"] = (
+        per_token(first, last, record["completion_tokens"]) if record["success"] else None
+    )
     record["end_to_end_tokens_per_second"] = (
         record["completion_tokens"] / duration if record["completion_tokens"] else None
     )
@@ -103,13 +123,22 @@ async def run(args):
                 index = queue.get_nowait()
                 records.append(await one(client, args, index))
 
+        async def arrive(index, at):
+            await asyncio.sleep(at)
+            records.append(await one(client, args, index))
+
         start = time.perf_counter()
-        await asyncio.gather(*(worker() for _ in range(args.concurrency)))
+        if args.rate:
+            times = enumerate(arrivals(args.requests, args.rate, args.seed))
+            await asyncio.gather(*(arrive(index, at) for index, at in times))
+        else:
+            await asyncio.gather(*(worker() for _ in range(args.concurrency)))
         elapsed = time.perf_counter() - start
     successful = [record for record in records if record["success"]]
     durations = [record["duration_seconds"] for record in successful]
     first_tokens = [record["ttft_seconds"] for record in successful]
     counts = [record["completion_tokens"] for record in successful]
+    paces = [r["seconds_per_output_token"] for r in successful if r["seconds_per_output_token"]]
     all_usage = bool(counts) and all(count is not None for count in counts)
     result = {
         "timestamp_utc": datetime.now(UTC).isoformat(),
@@ -119,7 +148,9 @@ async def run(args):
         "hardware": hardware(),
         "configuration": {
             "requests": args.requests,
-            "concurrency": args.concurrency,
+            "concurrency": None if args.rate else args.concurrency,
+            "arrival_rate_per_second": args.rate,
+            "arrival_seed": args.seed if args.rate else None,
             "max_tokens": args.max_tokens,
             "warmup_requests": args.warmup,
             "temperature": 0,
@@ -133,6 +164,8 @@ async def run(args):
             "latency_p95_seconds": percentile(durations, 0.95),
             "ttft_p50_seconds": percentile(first_tokens, 0.5),
             "ttft_p95_seconds": percentile(first_tokens, 0.95),
+            "seconds_per_output_token_p50": percentile(paces, 0.5),
+            "seconds_per_output_token_p95": percentile(paces, 0.95),
             "aggregate_output_tokens_per_second": sum(counts) / elapsed if all_usage else None,
             "mean_end_to_end_tokens_per_second": statistics.mean(
                 [record["end_to_end_tokens_per_second"] for record in successful]
@@ -163,6 +196,13 @@ def main():
     parser.add_argument("--model-revision", default=os.environ.get("MODEL_REVISION", "unrecorded"))
     parser.add_argument("--requests", type=int, default=12)
     parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument(
+        "--rate",
+        type=float,
+        help="send this many requests a second on average, whether or not the earlier ones are "
+        "answered, in place of --concurrency",
+    )
+    parser.add_argument("--seed", type=int, default=0, help="of the arrival times")
     parser.add_argument("--max-tokens", type=int, default=128)
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--timeout", type=float, default=180)
@@ -170,6 +210,8 @@ def main():
     args = parser.parse_args()
     if not args.model or min(args.requests, args.concurrency, args.max_tokens, args.timeout) <= 0:
         parser.error("Model and positive request/concurrency/token/timeout values are required")
+    if args.rate is not None and not args.rate > 0:
+        parser.error("--rate must be positive")
     if args.warmup < 0:
         parser.error("Warmup must be nonnegative")
     asyncio.run(run(args))

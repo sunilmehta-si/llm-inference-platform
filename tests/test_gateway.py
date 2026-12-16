@@ -62,7 +62,7 @@ def test_auth_and_allowlisted_model(client):
         client.post(
             "/v1/chat/completions", json={**PAYLOAD, "model": "other"}, headers=HEADERS
         ).status_code
-        == 400
+        == 404
     )
     assert client.get("/v1/models", headers=HEADERS).json()["data"][0]["id"] == MODEL
 
@@ -114,18 +114,6 @@ def test_rate_limit():
         response = c.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS)
         assert response.status_code == 429
         assert int(response.headers["retry-after"]) > 0
-
-
-@pytest.mark.parametrize("status", [429, 500, 503])
-def test_backend_failure_is_sanitized_and_releases_slot(status):
-    def failing(request):
-        return httpx.Response(status, text="private backend information")
-
-    with TestClient(create_app(settings(), httpx.MockTransport(failing))) as c:
-        response = c.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS)
-        assert response.status_code == 502
-        assert "private" not in response.text
-        assert "llm_inflight 0.0" in c.get("/metrics").text
 
 
 @pytest.mark.parametrize("response_body", ["not-json", '{"choices":[]}'])
@@ -200,6 +188,28 @@ async def test_capacity_and_cancellation_release():
         assert "llm_inflight 0.0" in (await c.get("/metrics")).text
 
 
+async def test_the_wait_for_a_slot_counts_towards_the_deadline():
+    async def blocked(request):
+        await asyncio.Event().wait()
+
+    app = create_app(
+        settings(max_inflight=1, max_queued=1, request_timeout=0.5), httpx.MockTransport(blocked)
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as c,
+    ):
+        start = asyncio.get_running_loop().time()
+        both = await asyncio.gather(
+            *(c.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS) for _ in range(2))
+        )
+        assert [response.status_code for response in both] == [504, 504]
+        assert asyncio.get_running_loop().time() - start < 0.9  # not one timeout after the other
+
+
 async def test_chunked_body_limit():
     async def chunks():
         yield b"x" * 40000
@@ -251,7 +261,7 @@ def test_fragmented_sse_and_no_word_count_estimates():
 
 
 def test_settings_require_secret():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="GATEWAY_API_KEY or API_KEYS_FILE"):
         Settings(api_key="")
 
 

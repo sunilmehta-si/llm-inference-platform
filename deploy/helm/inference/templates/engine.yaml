@@ -3,8 +3,13 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ .Release.Name }}-models
+  # The weights took a long download; helm uninstall leaves them, kubectl delete pvc removes them.
+  annotations: {helm.sh/resource-policy: keep}
 spec:
   accessModes: [ReadWriteOnce]
+  {{- with .Values.engine.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
   resources:
     requests: {storage: {{ .Values.engine.storageSize }}}
 ---
@@ -22,33 +27,59 @@ spec:
       labels: {app: "{{ .Release.Name }}-engine"}
     spec:
       automountServiceAccountToken: false
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
       nodeSelector: {{ toJson .Values.engine.nodeSelector }}
       tolerations: {{ toJson .Values.engine.tolerations }}
       containers:
         - name: engine
           image: {{ .Values.engine.image | quote }}
           args:
-            - --model
             - {{ .Values.engine.model | quote }}
             - --host
             - "0.0.0.0"
             - --port
             - "8001"
             - --max-model-len
-            - "4096"
+            - {{ .Values.engine.maxModelLen | quote }}
             - --max-num-seqs
-            - "4"
+            - {{ .Values.engine.maxNumSeqs | quote }}
+            {{- if .Values.engine.revision }}
+            - --revision
+            - {{ .Values.engine.revision | quote }}
+            {{- end }}
+            {{- range .Values.engine.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
           ports: [{containerPort: 8001}]
-          env: [{name: HF_HOME, value: /models}]
+          env:
+            - {name: HF_HOME, value: /models}
+            {{- if .Values.engine.apiKeySecret }}
+            - name: VLLM_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.engine.apiKeySecret }}, key: VLLM_API_KEY}}
+            {{- end }}
+            {{- if .Values.engine.huggingFaceSecret }}
+            - name: HF_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ .Values.engine.huggingFaceSecret }}, key: HF_TOKEN}}
+            {{- end }}
           resources:
-            requests: {cpu: "2", memory: 8Gi, nvidia.com/gpu: "1"}
-            limits: {cpu: "8", memory: 24Gi, nvidia.com/gpu: "1"}
+            {{- toYaml .Values.engine.resources | nindent 12 }}
           startupProbe:
             httpGet: {path: /health, port: 8001}
             periodSeconds: 10
             failureThreshold: 180
           readinessProbe:
             httpGet: {path: /health, port: 8001}
+            timeoutSeconds: 5
+          # vLLM's /health is a 503 once its engine process is dead, and only a restart helps. It is slow
+          # to answer under load, so it takes a minute of failures.
+          livenessProbe:
+            httpGet: {path: /health, port: 8001}
+            timeoutSeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: models, mountPath: /models}
             - {name: shm, mountPath: /dev/shm}
@@ -58,6 +89,26 @@ spec:
         - name: shm
           emptyDir: {medium: Memory, sizeLimit: 2Gi}
 ---
+{{- if .Values.engine.networkPolicy }}
+# Only this release's gateway may reach the engine, and whoever may scrape its metrics.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-engine
+spec:
+  podSelector:
+    matchLabels: {app: "{{ .Release.Name }}-engine"}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: "{{ .Release.Name }}-gateway"}
+        {{- with .Values.engine.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports: [{port: 8001}]
+---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
