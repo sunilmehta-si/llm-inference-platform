@@ -4,6 +4,60 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+A key per client, limits for each, errors that say what went wrong, and a chart that is installed and used in CI
+instead of only rendered. The chart now runs vLLM v0.34.0.
+
+### Upgrading
+- Errors have the OpenAI shape, `{"error": {"message", "type", "param", "code"}}`; they were `{"detail": ...}`.
+- An unknown model is a 404 (`model_not_found`). A request the engine refuses is a 400 and a busy engine a 503 with
+  `Retry-After`; both were a 502.
+- A stream ends with the usage event only if the client asked for it with `stream_options.include_usage`.
+- Chart: a network policy lets only the gateway reach the engine. If Prometheus or anything else reads the engine
+  directly, add it to `engine.metricsFrom` or set `engine.networkPolicy: false`.
+- Chart: a value it does not know stops the install, and `helm uninstall` keeps the volume with the weights.
+- `InferenceRequestFailures` fires on a share of failures, over 5% and at least three in ten minutes.
+
+### Security
+- vLLM v0.34.0 by digest in the chart. v0.11.0 has 48 advisories on GitHub, two of them critical: remote code
+  execution in video processing (GHSA-4r2x-xpjr-7cvv) and a bypass of the API key (GHSA-94f4-hr76-p5j6).
+- The engine can ask for a key of its own (`engine.apiKeySecret`, `BACKEND_API_KEY`), drops all capabilities, and
+  only the gateway's pods may connect to it.
+- An upload must arrive within `BODY_TIMEOUT_SECONDS`. The body is read before the key is checked, so anyone who could
+  connect could hold a connection for ever.
+- `/readyz`, which needs no key, asks the engine at most once in two seconds.
+
+### Added
+- `API_KEYS_FILE`: a named key per client, read again when it changes, so keys rotate without a restart.
+- For each key: its own request rate, `TOKENS_PER_MINUTE` and `MAX_INFLIGHT_PER_KEY`.
+- `MAX_QUEUED` and `QUEUE_TIMEOUT_SECONDS`: a short first-come line for a slot. Measured on the Mac's GPU: of forty
+  requests at random times, three were refused without it and none with it (`benchmarks/waiting-line.md`).
+- `max_completion_tokens`, `top_p`, `stop`, `seed`, the two penalties and JSON mode.
+- `X-Request-ID` on every response, in the log, and to the engine; one JSON log line per request.
+- `python -m gateway` serves, and `python -m gateway check` prints the settings in force without secrets.
+- Metrics: time per output token, backend errors by reason, prompt tokens, the line's length and wait, whether the
+  model is served, key reloads, and the version. Four dashboard panels and two alerts, all tested.
+- Chart: any gateway setting, engine limits, resources, storage class, model revision, a Hugging Face token, a
+  liveness probe for the engine, and time for running answers to finish when the gateway is replaced.
+- Benchmark: `--rate` for requests that do not wait for each other, time per output token, and
+  `python -m scripts.compare`.
+- A `v*` tag publishes the image for amd64 and arm64 with an attestation, and the packaged chart.
+
+### Fixed
+- A stream message that was not an object, or a JSON answer that was not a completion, was a 500.
+- An error event could be glued to half an event and be unreadable; whole events are forwarded now.
+- When a client hung up during a JSON request, the engine went on to the end and the slot stayed taken.
+- A request without `max_tokens` was refused when `MAX_OUTPUT_TOKENS` was below 128.
+- The wait for a slot counts towards `REQUEST_TIMEOUT_SECONDS`.
+- The gateway's own log lines never appeared under uvicorn.
+- Rejections for size, schema, model and output limit were missing from `llm_rejected_total`.
+
+### Changed
+- Prometheus 3.16.0 and Grafana 13.3.2 in the local stack, by digest (were 3.2.1 and 11.6.0).
+- CI installs the chart on a kind cluster, starts the local monitoring stack, runs the alert tests and builds the
+  arm64 image.
+
 ## [0.2.0] - 2026-12-03
 
 Security fixes in the image, a pinned base image, and a CI check of the dependency versions against known

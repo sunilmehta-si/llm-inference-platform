@@ -33,3 +33,12 @@ updates:
       # pyproject.toml supports Python below 3.15; a newer base image is a change to make with that bound.
       - dependency-name: python
         versions: [">=3.15"]
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      observability:
+        patterns: ["*"]

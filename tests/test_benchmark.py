@@ -1,7 +1,67 @@
-from scripts.benchmark import percentile
+"""The benchmark against a gateway with the stub engine behind it, over real sockets."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from support import KEY, MODEL
+from test_server import running
+
+from scripts.benchmark import arrivals, per_token, percentile
+
+
+def benchmark(url, output, *arguments):
+    command = [sys.executable, "-m", "scripts.benchmark", "--url", url, "--model", MODEL]
+    command += ["--backend", "stub", "--output", str(output), *arguments]
+    env = {**os.environ, "GATEWAY_API_KEY": KEY}
+    run = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
+    return run, json.loads(output.read_text())
 
 
 def test_percentile_interpolates_and_handles_empty_data():
     assert percentile([], 0.95) is None
     assert percentile([5], 0.95) == 5
     assert percentile([1, 3], 0.5) == 2
+
+
+def test_arrivals_have_the_rate_asked_for_and_repeat_with_the_seed():
+    times = arrivals(5000, 4, seed=1)
+    assert times[0] == 0 and times == sorted(times)
+    assert 4 == pytest.approx(len(times) / times[-1], rel=0.05)
+    assert times == arrivals(5000, 4, seed=1) != arrivals(5000, 4, seed=2)
+
+
+def test_the_pace_needs_two_tokens():
+    assert per_token(1.0, 3.0, 11) == 0.2
+    assert per_token(1.0, 3.0, 1) is None and per_token(1.0, 3.0, None) is None
+
+
+def test_a_closed_loop_run_measures_the_pace_of_the_engine(tmp_path):
+    with running(delay=0.02) as (client, _):
+        run, report = benchmark(
+            str(client.base_url), tmp_path / "r.json", "--requests", "4", "--concurrency", "2"
+        )
+    assert run.returncode == 0, run.stderr
+    assert report["summary"]["successful_requests"] == 4
+    assert 0.018 < report["summary"]["seconds_per_output_token_p50"] < 0.06
+    assert report["configuration"]["concurrency"] == 2
+
+
+def test_an_open_loop_run_does_not_wait_and_so_finds_the_limit(tmp_path):
+    with running(delay=0.05, max_inflight=1) as (client, _):
+        run, report = benchmark(
+            str(client.base_url), tmp_path / "r.json", "--requests", "8", "--rate", "50"
+        )
+    assert run.returncode == 1  # some were refused, which a closed loop of one would never see
+    refused = [r for r in report["requests"] if r.get("http_status") == 429]
+    assert refused and report["summary"]["failed_requests"] == len(refused)
+    configuration = report["configuration"]
+    assert configuration["concurrency"] is None and configuration["arrival_rate_per_second"] == 50
+
+
+def test_no_key_in_the_report(tmp_path):
+    with running() as (client, _):
+        run, _ = benchmark(str(client.base_url), tmp_path / "r.json", "--requests", "1")
+    assert KEY not in run.stdout + run.stderr + (tmp_path / "r.json").read_text()

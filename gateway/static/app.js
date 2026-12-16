@@ -83,7 +83,7 @@ $("chat-form").addEventListener("submit", async (event) => {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error(typeof error.detail === "string" ? error.detail : `Request failed (${response.status}).`);
+      throw new Error(error.error?.message || `Request failed (${response.status}).`);
     }
     reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = "";
     while (true) {

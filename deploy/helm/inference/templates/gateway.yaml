@@ -11,25 +11,41 @@ spec:
       labels: {app: "{{ .Release.Name }}-gateway"}
     spec:
       automountServiceAccountToken: false
-      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      # On a rollout: 5 s for the Service to stop sending here, then every request its full deadline.
+      terminationGracePeriodSeconds: {{ add .Values.gateway.requestTimeoutSeconds 10 }}
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: gateway
           image: {{ .Values.gateway.image | quote }}
-          ports: [{containerPort: 8000}]
+          ports: [{name: http, containerPort: 8000}]
+          lifecycle:
+            preStop:
+              exec: {command: [sleep, "5"]}
           env:
+            {{- if .Values.gateway.existingSecret }}
             - name: GATEWAY_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "Set gateway.existingSecret" .Values.gateway.existingSecret }}
-                  key: GATEWAY_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.gateway.existingSecret }}, key: GATEWAY_API_KEY}}
+            {{- else if not .Values.gateway.apiKeysSecret }}
+            {{- fail "Set gateway.existingSecret (one key) or gateway.apiKeysSecret (a key per client)" }}
+            {{- end }}
+            {{- if .Values.gateway.apiKeysSecret }}
+            - {name: API_KEYS_FILE, value: /etc/gateway/api-keys}
+            {{- end }}
             - name: BACKEND_URL
               value: {{ default (printf "http://%s-engine:8001" .Release.Name) .Values.gateway.backendUrl | quote }}
+            {{- if .Values.engine.apiKeySecret }}
+            - name: BACKEND_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.engine.apiKeySecret }}, key: VLLM_API_KEY}}
+            {{- end }}
             - {name: MODEL_ID, value: {{ .Values.gateway.model | quote }}}
             - {name: MAX_INFLIGHT, value: {{ .Values.gateway.maxInflight | quote }}}
             - {name: REQUESTS_PER_MINUTE, value: {{ .Values.gateway.requestsPerMinute | quote }}}
+            - {name: REQUEST_TIMEOUT_SECONDS, value: {{ .Values.gateway.requestTimeoutSeconds | quote }}}
+            {{- range $name, $value := .Values.gateway.env }}
+            - {name: {{ $name }}, value: {{ $value | quote }}}
+            {{- end }}
           resources:
-            requests: {cpu: 100m, memory: 128Mi}
-            limits: {cpu: "1", memory: 512Mi}
+            {{- toYaml .Values.gateway.resources | nindent 12 }}
           readinessProbe:
             httpGet: {path: /readyz, port: 8000}
             timeoutSeconds: 6
@@ -39,6 +55,13 @@ spec:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+          {{- if .Values.gateway.apiKeysSecret }}
+          # The directory, not the file (subPath): only then does a changed Secret reach the pod.
+          volumeMounts: [{name: api-keys, mountPath: /etc/gateway, readOnly: true}]
+      volumes:
+        - name: api-keys
+          secret: {secretName: {{ .Values.gateway.apiKeysSecret }}}
+          {{- end }}
 ---
 apiVersion: v1
 kind: Service

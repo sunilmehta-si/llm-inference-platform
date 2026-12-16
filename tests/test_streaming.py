@@ -1,0 +1,77 @@
+"""What a client sees of a stream, and what the metrics say, when the backend misbehaves."""
+
+import json
+
+import httpx
+import pytest
+from support import DONE, HELLO, ROLE, STREAM, USAGE, chat, event, metric, serve, sse
+
+
+@pytest.mark.parametrize("data", [b"data: not json\n\n", b"data: [1]\n\n", b"data: 3\n\n"])
+def test_a_malformed_event_is_a_backend_error_not_a_client_cancel(data):
+    with serve(lambda r: sse(ROLE, HELLO, data, DONE)) as c:
+        text = chat(c, STREAM).text
+        assert "Backend stream failed" in text
+        assert metric(c, 'llm_requests_total{outcome="error"}') == 1
+        assert metric(c, 'llm_requests_total{outcome="cancelled"}') is None
+        assert metric(c, "llm_inflight") == 0
+
+
+@pytest.mark.parametrize(
+    "message",
+    [b'{"choices":null}', b'{"choices":[null]}', b'{"choices":3}', b'{"usage":[]}', b'{"usage":7}'],
+)
+def test_an_odd_but_harmless_event_does_not_break_the_stream(message):
+    with serve(lambda r: sse(HELLO, b"data: " + message + b"\n\n", DONE)) as c:
+        assert "Backend stream failed" not in chat(c, STREAM).text
+        assert metric(c, 'llm_requests_total{outcome="success"}') == 1
+
+
+def events(text):
+    """The payload of every complete event a client would parse."""
+    return [block[5:].strip() for block in text.split("\n\n") if block.startswith("data:")]
+
+
+def test_an_error_event_is_not_glued_to_half_an_event():
+    with serve(
+        lambda r: sse(HELLO, b'data: {"choices":[{"del', error=httpx.ReadError("gone"))
+    ) as c:
+        got = events(chat(c, STREAM).text)
+        assert json.loads(got[-2])["error"]["message"] == "Backend stream failed"
+        assert got[-1] == "[DONE]"
+
+
+def test_events_split_anywhere_reach_the_client_unchanged():
+    body = ROLE + HELLO + USAGE + DONE
+    asked = {**STREAM, "stream_options": {"include_usage": True}}
+    with serve(lambda r: sse(*(body[i : i + 1] for i in range(len(body))))) as c:
+        assert chat(c, asked).content == body
+        assert metric(c, "llm_completion_tokens_total") == 2
+
+
+@pytest.mark.parametrize("ending", [b"data: [DONE]", b"data: [DONE]\n", b"data: [DONE]\r\n\r\n"])
+def test_a_last_event_without_its_blank_line_still_completes_the_stream(ending):
+    with serve(lambda r: sse(HELLO, ending)) as c:
+        assert events(chat(c, STREAM).text.replace("\r", ""))[-1] == "[DONE]"
+        assert metric(c, 'llm_requests_total{outcome="success"}') == 1
+
+
+def test_a_cut_off_json_tail_is_a_failed_stream():
+    with serve(lambda r: sse(HELLO, b'data: {"choices":[{"del')) as c:
+        assert "Backend stream failed" in chat(c, STREAM).text
+        assert metric(c, 'llm_requests_total{outcome="error"}') == 1
+
+
+def test_usage_is_sent_only_to_a_client_that_asked_for_it():
+    for asked in (None, {"include_usage": False}, {"include_usage": True}):
+        with serve() as c:
+            text = chat(c, {**STREAM, "stream_options": asked}).text
+            assert ('"usage"' in text) is bool(asked and asked["include_usage"])
+            assert events(text)[-1] == "[DONE]"
+            assert metric(c, "llm_completion_tokens_total") == 2  # counted either way
+
+
+def test_an_event_with_both_text_and_usage_is_never_dropped():
+    both = event({"choices": [{"delta": {"content": "x"}}], "usage": {"completion_tokens": 1}})
+    with serve(lambda r: sse(both, DONE)) as c:
+        assert '"content": "x"' in chat(c, STREAM).text
