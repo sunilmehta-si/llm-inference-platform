@@ -9,13 +9,14 @@ from pathlib import Path
 
 import httpx
 from fastapi import Depends, FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, ConfigDict, Field
 
 from gateway.config import Settings
-from gateway.errors import HANDLERS, ApiError
+from gateway.errors import HANDLERS, ApiError, invalid_request
 from gateway.errors import body as error_body
 from gateway.protocol import StreamMonitor, as_dict, as_list, reported
 
@@ -56,8 +57,8 @@ class ChatRequest(BaseModel):
 class BodyLimit:
     """Enforce body size for both Content-Length and chunked requests."""
 
-    def __init__(self, app, limit):
-        self.app, self.limit = app, limit
+    def __init__(self, app, limit, on_reject):
+        self.app, self.limit, self.on_reject = app, limit, on_reject
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST":
@@ -69,6 +70,7 @@ class BodyLimit:
                 return
             body.extend(event.get("body", b""))
             if len(body) > self.limit:
+                self.on_reject()
                 response = JSONResponse(
                     error_body(413, "body_too_large", f"The body is over {self.limit} bytes"), 413
                 )
@@ -130,7 +132,15 @@ def create_app(settings: Settings | None = None, transport=None):
         lifespan=lifespan,
         exception_handlers=HANDLERS,
     )
-    app.add_middleware(BodyLimit, limit=settings.max_body_bytes)
+    app.add_middleware(
+        BodyLimit, limit=settings.max_body_bytes, on_reject=rejected.labels("body_size").inc
+    )
+
+    @app.exception_handler(RequestValidationError)
+    async def count_invalid(request: Request, error: RequestValidationError):
+        rejected.labels("invalid").inc()
+        return await invalid_request(request, error)
+
     app.state.settings = settings
     static = Path(__file__).parent / "static"
     app.mount("/assets", StaticFiles(directory=static), name="assets")
@@ -224,12 +234,15 @@ def create_app(settings: Settings | None = None, transport=None):
     @app.post("/v1/chat/completions", dependencies=[Depends(authorize)])
     async def chat(body: ChatRequest, request: Request):
         if body.model != settings.model:
+            rejected.labels("model").inc()
             raise ApiError(404, "model_not_found", "Model is not configured")
         if body.max_tokens > settings.max_output_tokens:
+            rejected.labels("output_limit").inc()
             raise ApiError(
                 400, "max_tokens_too_high", f"max_tokens is over {settings.max_output_tokens}"
             )
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
+            rejected.labels("invalid").inc()
             raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
         await admit()
         start = time.monotonic()

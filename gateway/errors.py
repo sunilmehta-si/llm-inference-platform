@@ -37,4 +37,4 @@ async def invalid_request(request: Request, error: RequestValidationError) -> JS
     return JSONResponse(content, 422)
 
 
-HANDLERS = {StarletteHTTPException: http_error, RequestValidationError: invalid_request}
+HANDLERS = {StarletteHTTPException: http_error}
