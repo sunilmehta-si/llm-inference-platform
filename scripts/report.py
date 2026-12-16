@@ -34,6 +34,27 @@ def table(reports) -> str:
     return HEADER + "\n".join(rows)
 
 
+def line_table() -> str:
+    """The same 40 arrivals with and without a waiting line, for two seeds."""
+    lines = [
+        "| Arrivals | `MAX_QUEUED` | Answered | TTFT p50 (ms) | TTFT p95 (ms) | Tokens/s |",
+        "|---|---|---|---|---|---|",
+    ]
+    for seed in (1, 2):
+        for queued in (0, 8):
+            path = ROOT / f"waiting-line/queued-{queued}-seed-{seed}.json"
+            report = json.loads(path.read_text())
+            summary = report["summary"]
+            lines.append(
+                f"| seed {seed} | {queued} "
+                f"| {summary['successful_requests']}/{report['configuration']['requests']} "
+                f"| {summary['ttft_p50_seconds'] * 1000:.0f} "
+                f"| {summary['ttft_p95_seconds'] * 1000:.0f} "
+                f"| {summary['aggregate_output_tokens_per_second']:.1f} |"
+            )
+    return "\n".join(lines)
+
+
 def main():
     import matplotlib
 

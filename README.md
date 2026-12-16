@@ -223,6 +223,10 @@ Aggregate output throughput was **40.29 tokens/s at concurrency 1** and **60.07 
 concurrency 4**. Higher concurrency also increased first-token and completion latency; see the
 [raw reports and comparison](benchmarks/README.md) before interpreting the throughput improvement.
 
+With forty requests arriving at random, 0.5 a second on average, a gateway without a waiting line refused
+three; with `MAX_QUEUED=8` it answered all forty, and the p95 time to first token rose by about half a
+second. It did so for [both sets of arrival times](benchmarks/waiting-line.md).
+
 Further discussion: [architecture and tradeoffs](docs/architecture.md).
 
 ## Project layout
