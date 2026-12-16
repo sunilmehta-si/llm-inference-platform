@@ -1,6 +1,5 @@
 import asyncio
 import json
-import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
+from prometheus_client import generate_latest
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from gateway.admission import Admission, Rejected
@@ -20,8 +19,7 @@ from gateway.errors import HANDLERS, ApiError, invalid_request
 from gateway.errors import body as error_body
 from gateway.keys import Keys
 from gateway.protocol import StreamMonitor, as_dict, as_list, reported
-
-logger = logging.getLogger("gateway")
+from gateway.telemetry import Call, Telemetry
 
 # The backend's answers that are about the request or the moment, not about a fault. Its 401 and 403
 # are not here: the client's key was accepted, so they mean the gateway is set up wrong.
@@ -33,7 +31,6 @@ STREAM_FAILED = (
 REFUSED = {400, 404, 413, 422}
 BUSY = {429, 503}
 DEFAULT_MAX_TOKENS = 128
-USAGE = ("prompt", "completion")
 
 
 def retry_after(upstream: httpx.Response) -> str:
@@ -145,34 +142,12 @@ async def unless_client_leaves(request: Request, work):
 
 def create_app(settings: Settings | None = None, transport=None):
     settings = settings or Settings.from_env()
-    registry = CollectorRegistry()
-    requests = Counter("llm_requests_total", "Completed requests", ["outcome"], registry=registry)
-    rejected = Counter("llm_rejected_total", "Rejected requests", ["reason"], registry=registry)
-    inflight = Gauge("llm_inflight", "Active upstream requests", registry=registry)
-    latency = Histogram(
-        "llm_request_duration_seconds",
-        "Request duration",
-        ["mode"],
-        buckets=(0.1, 0.5, 1, 2, 5, 10, 30, 60, 120),
-        registry=registry,
-    )
-    ttft = Histogram(
-        "llm_ttft_seconds",
-        "Time to first content in a stream",
-        buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30),
-        registry=registry,
-    )
-    tokens = Counter("llm_completion_tokens_total", "Backend-reported tokens", registry=registry)
-    prompt_tokens = Counter(
-        "llm_prompt_tokens_total", "Backend-reported prompt tokens", registry=registry
-    )
-    reloads = Counter(
-        "llm_api_keys_reloads_total", "Reads of a changed keys file", ["outcome"], registry=registry
-    )
+    telemetry = Telemetry()
+    rejected = telemetry.rejected
     keys = Keys(
         settings.api_key,
         settings.api_keys_file,
-        on_reload=lambda outcome: reloads.labels(outcome).inc(),
+        on_reload=lambda outcome: telemetry.reloads.labels(outcome).inc(),
     )
     admission = Admission(
         settings.max_inflight,
@@ -181,16 +156,7 @@ def create_app(settings: Settings | None = None, transport=None):
         tokens=settings.tokens_per_minute,
         queue=settings.max_queued,
     )
-    Gauge("llm_queued", "Requests waiting for a slot", registry=registry).set_function(
-        lambda: len(admission.queue)
-    )
-    queue_seconds = Histogram(
-        "llm_queue_seconds",
-        "Time a request waited for a slot, given one or not",
-        buckets=(0.01, 0.1, 0.5, 1, 2, 5, 10, 30, 60),
-        registry=registry,
-    )
-    inflight.set_function(lambda: admission.active)
+    telemetry.watch(admission)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -264,12 +230,7 @@ def create_app(settings: Settings | None = None, transport=None):
             raise ApiError(429, code, refused.message, headers) from None
         finally:
             if settings.max_queued:
-                queue_seconds.observe(time.monotonic() - arrived)
-
-    def spend(client: str, prompt: int, completion: int):
-        prompt_tokens.inc(prompt)
-        tokens.inc(completion)
-        admission.spend(client, prompt + completion)
+                telemetry.queue_seconds.observe(time.monotonic() - arrived)
 
     @app.get("/healthz")
     async def health():
@@ -289,7 +250,7 @@ def create_app(settings: Settings | None = None, transport=None):
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics():
-        return Response(generate_latest(registry), media_type="text/plain; version=0.0.4")
+        return Response(generate_latest(telemetry.registry), media_type="text/plain; version=0.0.4")
 
     @app.get("/v1/models", dependencies=[Depends(authorize)])
     async def models():
@@ -309,7 +270,7 @@ def create_app(settings: Settings | None = None, transport=None):
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
             rejected.labels("invalid").inc()
             raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
-        start = time.monotonic()
+        call = Call(telemetry, key, "stream" if body.stream else "json")
         try:
             await admit(key, request)
         except ClientGone:
@@ -317,8 +278,17 @@ def create_app(settings: Settings | None = None, transport=None):
             return Response(status_code=499)
         upstream = None
         owns_slot = True
-        mode = "stream" if body.stream else "json"
-        outcome = "error"
+
+        async def finish():
+            """Give the slot back and record the outcome, whatever became of the upstream."""
+            try:
+                if upstream is not None:
+                    await upstream.aclose()
+            finally:
+                admission.leave(key)
+                admission.spend(key, call.prompt_tokens + call.completion_tokens)
+                call.end()
+
         try:
             async with asyncio.timeout(settings.request_timeout):
                 payload = body.model_dump(exclude_none=True) | {"max_tokens": max_tokens}
@@ -328,7 +298,7 @@ def create_app(settings: Settings | None = None, transport=None):
                 forwarded = client.build_request("POST", "/v1/chat/completions", json=payload)
                 upstream = await unless_client_leaves(request, client.send(forwarded, stream=True))
                 if upstream.status_code in REFUSED:
-                    outcome = "refused"
+                    call.outcome = "refused"
                     raise ApiError(
                         400,
                         "refused_by_model_server",
@@ -348,43 +318,38 @@ def create_app(settings: Settings | None = None, transport=None):
                     result = json.loads(raw)
                     if as_dict(result).get("error") or not as_list(as_dict(result).get("choices")):
                         raise ValueError("Invalid backend response")
-                    spend(key, *(reported(result, f"{kind}_tokens") for kind in USAGE))
-                    outcome = "success"
+                    call.prompt_tokens = reported(result, "prompt_tokens")
+                    call.completion_tokens = reported(result, "completion_tokens")
+                    call.outcome = "success"
                     return JSONResponse(result)
             if "text/event-stream" not in upstream.headers.get("content-type", ""):
                 raise ValueError("Backend did not return SSE")
 
             async def stream():
-                stream_outcome = "cancelled"
+                call.outcome = "cancelled"
                 wants_usage = bool((body.stream_options or {}).get("include_usage"))
                 monitor = StreamMonitor(keep_usage=wants_usage)
-                observed_ttft = False
                 try:
-                    remaining = max(0.001, settings.request_timeout - (time.monotonic() - start))
+                    remaining = max(0.001, settings.request_timeout - call.elapsed)
                     async with asyncio.timeout(remaining):
                         async for chunk in upstream.aiter_bytes():
                             whole = monitor.feed(chunk)
-                            if monitor.has_content and not observed_ttft:
-                                ttft.observe(time.monotonic() - start)
-                                observed_ttft = True
+                            call.saw(monitor)
                             if whole:
                                 yield whole
                     if last := monitor.finish():
                         yield last
                     if not monitor.done or monitor.failed:
                         raise ValueError("Incomplete or failed backend stream")
-                    stream_outcome = "success"
+                    call.outcome = "success"
                 except (httpx.HTTPError, TimeoutError, ValueError):
-                    stream_outcome = "error"
+                    call.outcome = "error"
                     yield STREAM_FAILED
                     yield b"data: [DONE]\n\n"
                 finally:
-                    spend(key, monitor.prompt_tokens, monitor.completion_tokens)
-                    await upstream.aclose()
-                    admission.leave(key)
-                    requests.labels(stream_outcome).inc()
-                    latency.labels("stream").observe(time.monotonic() - start)
-                    logger.info("inference mode=stream outcome=%s", stream_outcome)
+                    call.prompt_tokens = monitor.prompt_tokens
+                    call.completion_tokens = monitor.completion_tokens
+                    await finish()
 
             owns_slot = False
             return StreamingResponse(
@@ -400,18 +365,13 @@ def create_app(settings: Settings | None = None, transport=None):
         except (httpx.HTTPError, ValueError):
             raise ApiError(502, "model_server_error", "Backend request failed") from None
         except ClientGone:
-            outcome = "cancelled"
+            call.outcome = "cancelled"
             return Response(status_code=499)  # nginx's number for this; nobody is there to read it
         except asyncio.CancelledError:
-            outcome = "cancelled"
+            call.outcome = "cancelled"
             raise
         finally:
             if owns_slot:
-                if upstream is not None:
-                    await upstream.aclose()
-                admission.leave(key)
-                requests.labels(outcome).inc()
-                latency.labels(mode).observe(time.monotonic() - start)
-                logger.info("inference mode=%s outcome=%s", mode, outcome)
+                await finish()
 
     return app

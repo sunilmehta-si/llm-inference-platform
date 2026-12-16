@@ -1,0 +1,85 @@
+"""Every metric the gateway exports, and the record of one request that feeds them.
+
+Labels hold only values from short fixed lists. Prompts, answers and keys are in neither.
+"""
+
+import logging
+import time
+
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
+
+from gateway.protocol import StreamMonitor
+
+logger = logging.getLogger("gateway")
+
+
+class Telemetry:
+    def __init__(self):
+        self.registry = registry = CollectorRegistry()
+
+        def counter(name, text, *labels):
+            return Counter(name, text, labels, registry=registry)
+
+        def histogram(name, text, buckets, *labels):
+            return Histogram(name, text, labels, buckets=buckets, registry=registry)
+
+        self.requests = counter("llm_requests_total", "Completed requests", "outcome")
+        self.rejected = counter("llm_rejected_total", "Rejected requests", "reason")
+        self.completion_tokens = counter("llm_completion_tokens_total", "Backend-reported tokens")
+        self.prompt_tokens = counter("llm_prompt_tokens_total", "Backend-reported prompt tokens")
+        self.reloads = counter(
+            "llm_api_keys_reloads_total", "Reads of a changed keys file", "outcome"
+        )
+        self.duration = histogram(
+            "llm_request_duration_seconds",
+            "Request duration",
+            (0.1, 0.5, 1, 2, 5, 10, 30, 60, 120),
+            "mode",
+        )
+        self.ttft = histogram(
+            "llm_ttft_seconds",
+            "Time to first content in a stream",
+            (0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30),
+        )
+        self.queue_seconds = histogram(
+            "llm_queue_seconds",
+            "Time a request waited for a slot, given one or not",
+            (0.01, 0.1, 0.5, 1, 2, 5, 10, 30, 60),
+        )
+
+    def watch(self, admission):
+        """Export the admission state itself, so the gauges cannot drift from it."""
+        for name, text, value in (
+            ("llm_inflight", "Active upstream requests", lambda: admission.active),
+            ("llm_queued", "Requests waiting for a slot", lambda: len(admission.queue)),
+        ):
+            Gauge(name, text, registry=self.registry).set_function(value)
+
+
+class Call:
+    """One admitted request, from its arrival to its outcome."""
+
+    def __init__(self, telemetry: Telemetry, client: str, mode: str, clock=time.monotonic):
+        self.telemetry, self.client, self.mode, self.clock = telemetry, client, mode, clock
+        self.arrived = clock()
+        self.ttft = None
+        self.outcome = "error"
+        self.prompt_tokens = self.completion_tokens = 0
+
+    @property
+    def elapsed(self) -> float:
+        return self.clock() - self.arrived
+
+    def saw(self, monitor: StreamMonitor):
+        """After each chunk of a stream."""
+        if monitor.has_content and self.ttft is None:
+            self.ttft = self.elapsed
+            self.telemetry.ttft.observe(self.ttft)
+
+    def end(self):
+        t = self.telemetry
+        t.requests.labels(self.outcome).inc()
+        t.duration.labels(self.mode).observe(self.elapsed)
+        t.prompt_tokens.inc(self.prompt_tokens)
+        t.completion_tokens.inc(self.completion_tokens)
+        logger.info("inference mode=%s outcome=%s", self.mode, self.outcome)
