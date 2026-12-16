@@ -69,9 +69,10 @@ class Telemetry:
 class Call:
     """One admitted request, from its arrival to its outcome."""
 
-    def __init__(self, telemetry: Telemetry, client: str, mode: str, clock=time.monotonic):
-        self.telemetry, self.client, self.mode, self.clock = telemetry, client, mode, clock
-        self.arrived = clock()
+    def __init__(self, telemetry: Telemetry, name: str, client: str, mode: str, clock=None):
+        self.telemetry, self.name, self.client, self.mode = telemetry, name, client, mode
+        self.clock = clock or time.monotonic
+        self.arrived = self.clock()
         self.ttft = None
         self.outcome = "error"
         self.prompt_tokens = self.completion_tokens = 0
@@ -93,6 +94,7 @@ class Call:
         t.prompt_tokens.inc(self.prompt_tokens)
         t.completion_tokens.inc(self.completion_tokens)
         line = {
+            "request_id": self.name,
             "client": self.client,
             "mode": self.mode,
             "outcome": self.outcome,

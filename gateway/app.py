@@ -1,9 +1,11 @@
 import asyncio
 import json
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
+from uuid import uuid4
 
 import httpx
 from fastapi import Depends, FastAPI, Header, Request
@@ -12,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import generate_latest
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from starlette.datastructures import Headers, MutableHeaders
 
 from gateway.admission import Admission, Rejected
 from gateway.config import Settings
@@ -117,6 +120,33 @@ class BodyLimit:
         await self.app(scope, replay, send)
 
 
+class RequestId:
+    """Name every request: the client's X-Request-ID if it is a plain one, else a new one.
+
+    It is on every response, in the log line, and on the request to the model server.
+    """
+
+    HEADER = "x-request-id"
+    PLAIN = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        given = Headers(scope=scope).get(self.HEADER, "")
+        name = given if self.PLAIN.fullmatch(given) else uuid4().hex
+        scope.setdefault("state", {})["request_id"] = name
+
+        async def named(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)[self.HEADER] = name
+            await send(message)
+
+        await self.app(scope, receive, named)
+
+
 class ClientGone(Exception):
     """The client closed its connection before there was anything to send it."""
 
@@ -180,6 +210,8 @@ def create_app(settings: Settings | None = None, transport=None):
     app.add_middleware(
         BodyLimit, limit=settings.max_body_bytes, on_reject=rejected.labels("body_size").inc
     )
+
+    app.add_middleware(RequestId)  # added last, so it is outermost and names refusals too
 
     @app.exception_handler(RequestValidationError)
     async def count_invalid(request: Request, error: RequestValidationError):
@@ -271,7 +303,8 @@ def create_app(settings: Settings | None = None, transport=None):
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
             rejected.labels("invalid").inc()
             raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
-        call = Call(telemetry, key, "stream" if body.stream else "json")
+        name = request.state.request_id
+        call = Call(telemetry, name, key, "stream" if body.stream else "json")
         try:
             await admit(key, request)
         except ClientGone:
@@ -296,7 +329,9 @@ def create_app(settings: Settings | None = None, transport=None):
                 if body.stream:
                     payload["stream_options"] = {"include_usage": True}
                 client = request.app.state.client
-                forwarded = client.build_request("POST", "/v1/chat/completions", json=payload)
+                forwarded = client.build_request(
+                    "POST", "/v1/chat/completions", json=payload, headers={RequestId.HEADER: name}
+                )
                 upstream = await unless_client_leaves(request, client.send(forwarded, stream=True))
                 if upstream.status_code in REFUSED:
                     call.outcome = "refused"
