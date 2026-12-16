@@ -83,7 +83,9 @@ class Admission:
             async with asyncio.timeout(seconds):
                 await place[1]
         except TimeoutError:
-            raise why from None
+            if place[1].cancelled():
+                raise why from None
+            place[1].result()  # the slot came in the same moment: it is ours, so use it
         except asyncio.CancelledError:
             if place[1].done() and not place[1].cancelled() and not place[1].exception():
                 self.leave(client)  # the slot came just as the client left

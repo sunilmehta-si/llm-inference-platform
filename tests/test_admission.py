@@ -1,6 +1,7 @@
 """Who may start a request now, and when a refused one may come back."""
 
 import asyncio
+import time
 
 import pytest
 from support import HEADERS, PAYLOAD, STREAM, chat, metric, serve
@@ -175,3 +176,29 @@ async def test_a_rate_refusal_is_told_at_once_not_waited_for():
     with pytest.raises(Rejected) as caught:
         await waiting
     assert caught.value.reason == "rate" and admission.active == 0
+
+
+async def test_a_slot_that_comes_just_as_the_wait_runs_out_is_not_lost():
+    admission = Admission(1, 600, queue=1)
+    admission.enter("a")
+    waiter = asyncio.create_task(admission.wait("b", 0.01))
+    await asyncio.sleep(0)
+    time.sleep(0.03)  # noqa: ASYNC251, the loop is to be busy past the deadline
+    await asyncio.sleep(0)
+    admission.leave("a")  # in the same turn of the loop as the timeout, and before it
+    await waiter
+    assert admission.active == 1
+    admission.leave("b")
+    assert admission.active == 0
+
+
+async def test_a_slot_that_comes_just_as_the_client_leaves_is_not_lost():
+    admission = Admission(1, 600, queue=1)
+    admission.enter("a")
+    waiter = asyncio.create_task(admission.wait("b", 5))
+    await asyncio.sleep(0)
+    admission.leave("a")
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    assert admission.active == 0
