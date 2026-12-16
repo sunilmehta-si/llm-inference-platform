@@ -3,6 +3,7 @@
 Labels hold only values from short fixed lists. Prompts, answers and keys are in neither.
 """
 
+import json
 import logging
 import time
 
@@ -11,6 +12,15 @@ from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 from gateway.protocol import StreamMonitor
 
 logger = logging.getLogger("gateway")
+
+
+def log_to_stderr():
+    """Show the gateway's own lines. Uvicorn sets up only its loggers, so these went nowhere."""
+    if not logger.handlers and not logging.getLogger().handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
 
 
 class Telemetry:
@@ -82,4 +92,13 @@ class Call:
         t.duration.labels(self.mode).observe(self.elapsed)
         t.prompt_tokens.inc(self.prompt_tokens)
         t.completion_tokens.inc(self.completion_tokens)
-        logger.info("inference mode=%s outcome=%s", self.mode, self.outcome)
+        line = {
+            "client": self.client,
+            "mode": self.mode,
+            "outcome": self.outcome,
+            "seconds": round(self.elapsed, 3),
+            "ttft_seconds": None if self.ttft is None else round(self.ttft, 3),
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+        }
+        logger.info(json.dumps(line))

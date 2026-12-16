@@ -19,7 +19,7 @@ from gateway.errors import HANDLERS, ApiError, invalid_request
 from gateway.errors import body as error_body
 from gateway.keys import Keys
 from gateway.protocol import StreamMonitor, as_dict, as_list, reported
-from gateway.telemetry import Call, Telemetry
+from gateway.telemetry import Call, Telemetry, log_to_stderr
 
 # The backend's answers that are about the request or the moment, not about a fault. Its 401 and 403
 # are not here: the client's key was accepted, so they mean the gateway is set up wrong.
@@ -160,6 +160,7 @@ def create_app(settings: Settings | None = None, transport=None):
 
     @asynccontextmanager
     async def lifespan(app):
+        log_to_stderr()
         async with httpx.AsyncClient(
             base_url=settings.backend_url,
             transport=transport,
