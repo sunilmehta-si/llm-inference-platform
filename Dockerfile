@@ -9,4 +9,5 @@ COPY gateway ./gateway
 RUN pip install --no-cache-dir -c requirements-tested.txt . && useradd --uid 10001 --create-home inference
 USER 10001
 EXPOSE 8000
-CMD ["uvicorn", "gateway.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+ENV GATEWAY_HOST=0.0.0.0
+CMD ["python", "-m", "gateway"]

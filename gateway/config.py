@@ -4,20 +4,20 @@ from dataclasses import dataclass, field, fields
 from urllib.parse import urlparse
 
 
-def env(name: str, default=None):
+def env(name: str, default=None, secret=False):
     """A setting read from the environment variable `name`; its type comes from the annotation.
 
     A number must be positive, unless its default is 0, which then means no such limit.
     """
-    return field(default=default, metadata={"env": name})
+    return field(default=default, metadata={"env": name, "secret": secret}, repr=not secret)
 
 
 @dataclass(frozen=True)
 class Settings:
-    api_key: str = env("GATEWAY_API_KEY", "")
+    api_key: str = env("GATEWAY_API_KEY", "", secret=True)
     api_keys_file: str = env("API_KEYS_FILE", "")
     backend_url: str = env("BACKEND_URL", "http://127.0.0.1:8001")
-    backend_api_key: str = env("BACKEND_API_KEY", "")
+    backend_api_key: str = env("BACKEND_API_KEY", "", secret=True)
     model: str = env("MODEL_ID", "mlx-community/Qwen2.5-7B-Instruct-4bit")
     max_inflight: int = env("MAX_INFLIGHT", 4)
     max_inflight_per_key: int = env("MAX_INFLIGHT_PER_KEY", 0)
