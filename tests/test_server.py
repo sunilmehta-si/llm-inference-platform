@@ -65,7 +65,7 @@ def test_answers_over_http_plain_and_streamed():
         assert engine.stats == {"requests": 2, "running": 0, "abandoned": 0}
 
 
-@pytest.mark.parametrize("body", [STREAM])
+@pytest.mark.parametrize("body", [STREAM, PAYLOAD])
 def test_clients_that_leave_free_their_slots_and_stop_the_model(body):
     long = {**body, "messages": [{"role": "user", "content": "word " * 400}]}
     with running(delay=0.02, max_inflight=2) as (client, engine):

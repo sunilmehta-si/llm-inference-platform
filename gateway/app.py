@@ -119,6 +119,29 @@ class BodyLimit:
         await self.app(scope, replay, send)
 
 
+class ClientGone(Exception):
+    """The client closed its connection before there was anything to send it."""
+
+
+async def unless_client_leaves(request: Request, work):
+    """Await `work`, or cancel it and raise ClientGone as soon as the client hangs up."""
+
+    async def hang_up():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    working, gone = asyncio.ensure_future(work), asyncio.ensure_future(hang_up())
+    try:
+        await asyncio.wait({working, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if not working.done():
+            raise ClientGone
+        return working.result()
+    finally:
+        working.cancel()
+        gone.cancel()
+        await asyncio.gather(working, gone, return_exceptions=True)
+
+
 def create_app(settings: Settings | None = None, transport=None):
     settings = settings or Settings.from_env()
     registry = CollectorRegistry()
@@ -287,10 +310,8 @@ def create_app(settings: Settings | None = None, transport=None):
                 if body.stream:
                     payload["stream_options"] = {"include_usage": True}
                 client = request.app.state.client
-                upstream = await client.send(
-                    client.build_request("POST", "/v1/chat/completions", json=payload),
-                    stream=True,
-                )
+                forwarded = client.build_request("POST", "/v1/chat/completions", json=payload)
+                upstream = await unless_client_leaves(request, client.send(forwarded, stream=True))
                 if upstream.status_code in REFUSED:
                     outcome = "refused"
                     raise ApiError(
@@ -308,7 +329,7 @@ def create_app(settings: Settings | None = None, transport=None):
                     )
                 upstream.raise_for_status()
                 if not body.stream:
-                    raw = await upstream.aread()
+                    raw = await unless_client_leaves(request, upstream.aread())
                     result = json.loads(raw)
                     if as_dict(result).get("error") or not as_list(as_dict(result).get("choices")):
                         raise ValueError("Invalid backend response")
@@ -363,6 +384,9 @@ def create_app(settings: Settings | None = None, transport=None):
             raise ApiError(504, "model_server_timeout", "Backend request timed out") from None
         except (httpx.HTTPError, ValueError):
             raise ApiError(502, "model_server_error", "Backend request failed") from None
+        except ClientGone:
+            outcome = "cancelled"
+            return Response(status_code=499)  # nginx's number for this; nobody is there to read it
         except asyncio.CancelledError:
             outcome = "cancelled"
             raise
