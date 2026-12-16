@@ -5,6 +5,7 @@ Labels hold only values from short fixed lists. Prompts, answers and keys are in
 
 import json
 import logging
+import math
 import time
 
 import httpx
@@ -71,9 +72,10 @@ class Telemetry:
         build.labels(__version__).set(1)
         self.model_ready = Gauge(
             "llm_model_ready",
-            "1 if the last /readyz found the model served, 0 if not",
+            "1 if the last /readyz found the model served, 0 if not, NaN before the first",
             registry=registry,
         )
+        self.model_ready.set(math.nan)
 
     def watch(self, admission):
         """Export the admission state itself, so the gauges cannot drift from it."""

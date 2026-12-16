@@ -1,0 +1,55 @@
+# promtool test rules deploy/prometheus/alerts_test.yaml
+rule_files: [alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - name: one failure in five alerts, with its share
+    interval: 1m
+    input_series:
+      - {series: 'llm_requests_total{outcome="success"}', values: "0+4x30"}
+      - {series: 'llm_requests_total{outcome="error"}', values: "0+1x30"}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: InferenceRequestFailures
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "20% of requests fail; llm_backend_errors_total has the reasons"
+  - name: one in a thousand does not, however many that is
+    interval: 1m
+    input_series:
+      - {series: 'llm_requests_total{outcome="success"}', values: "0+9990x30"}
+      - {series: 'llm_requests_total{outcome="error"}', values: "0+10x30"}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: InferenceRequestFailures, exp_alerts: []}
+  - name: nor does a single failure on a quiet night
+    interval: 1m
+    input_series:
+      - {series: 'llm_requests_total{outcome="success"}', values: "0x30"}
+      - {series: 'llm_requests_total{outcome="error"}', values: "0x10 1x20"}
+    alert_rule_test:
+      - {eval_time: 15m, alertname: InferenceRequestFailures, exp_alerts: []}
+  - name: a model that is gone alerts, one that was never asked about does not
+    interval: 1m
+    input_series:
+      - {series: 'llm_model_ready{instance="a"}', values: "1x5 0x20"}
+      - {series: 'llm_model_ready{instance="b"}', values: "NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN"}
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: InferenceModelNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a}
+            exp_annotations:
+              summary: "The engine does not serve the model; see /readyz and the engine's log"
+  - name: the gateway is down, the engine is not
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gateway"}', values: "1x5 0x20"}
+      - {series: 'up{job="engine"}', values: "1x25"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: InferenceGatewayDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: gateway}
+            exp_annotations:
+              summary: "The gateway's metrics are unreachable; no client can be served"
+      - {eval_time: 10m, alertname: InferenceBackendUnavailable, exp_alerts: []}

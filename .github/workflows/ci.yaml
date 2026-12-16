@@ -34,6 +34,7 @@ jobs:
           python -m pytest -q -rs | tee "$RUNNER_TEMP/pytest.txt"
           ! grep -qE "[0-9]+ skipped" "$RUNNER_TEMP/pytest.txt"
       - run: make helm-check
+      - run: make alerts-check
   kind:
     # The image, and the chart on a real cluster with a stub in place of the GPU engine.
     runs-on: ubuntu-24.04

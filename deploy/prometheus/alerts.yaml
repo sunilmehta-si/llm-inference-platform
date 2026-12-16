@@ -1,6 +1,20 @@
+# Tested by alerts_test.yaml: make alerts-check
 groups:
   - name: inference
     rules:
+      - alert: InferenceGatewayDown
+        expr: up{job="gateway"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "The gateway's metrics are unreachable; no client can be served"
+      - alert: InferenceModelNotReady
+        # NaN until /readyz is first asked, so a gateway nobody probes does not alert.
+        expr: llm_model_ready == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "The engine does not serve the model; see /readyz and the engine's log"
       - alert: InferenceBackendUnavailable
         expr: up{job="engine"} == 0
         for: 2m
@@ -8,13 +22,17 @@ groups:
         annotations:
           summary: "Inference engine metrics unavailable; check /readyz and engine process"
       - alert: InferenceRequestFailures
-        expr: rate(llm_requests_total{outcome="error"}[5m]) > 0.05
+        # A share, not a rate: one failure in three at night matters, one in a thousand at noon does not.
+        expr: |
+          sum(rate(llm_requests_total{outcome="error"}[10m]))
+            / sum(rate(llm_requests_total[10m])) > 0.05
+          and sum(increase(llm_requests_total{outcome="error"}[10m])) >= 3
         for: 2m
         labels: {severity: warning}
         annotations:
-          summary: "Inference requests failing; inspect timeouts, memory, and backend logs"
+          summary: "{{ $value | humanizePercentage }} of requests fail; llm_backend_errors_total has the reasons"
       - alert: InferenceCapacityRejections
-        expr: rate(llm_rejected_total{reason="capacity"}[5m]) > 0.1
+        expr: sum(rate(llm_rejected_total{reason="capacity"}[5m])) > 0.1
         for: 2m
         labels: {severity: warning}
         annotations:
