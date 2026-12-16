@@ -1,7 +1,8 @@
 """What /metrics says after a request."""
 
+import httpx
 import pytest
-from support import DONE, HELLO, PAYLOAD, STREAM, USAGE, chat, metric, serve
+from support import DONE, HELLO, PAYLOAD, STREAM, USAGE, backend, chat, metric, serve, sse
 
 from gateway.protocol import StreamMonitor
 from gateway.telemetry import Call, Telemetry
@@ -47,3 +48,40 @@ def test_one_token_or_unknown_usage_has_no_pace():
         call.saw(monitor)
         call.completion_tokens = reported
         assert call.per_token is None
+
+
+def fails(error):
+    def handler(request):
+        raise error
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    "reason, handler",
+    [
+        ("connect", fails(httpx.ConnectError("refused"))),
+        ("connect", fails(httpx.ConnectTimeout("slow"))),
+        ("timeout", fails(httpx.ReadTimeout("slow"))),
+        ("disconnected", fails(httpx.ReadError("reset"))),
+        ("status_500", lambda r: httpx.Response(500)),
+        ("busy", lambda r: httpx.Response(503)),
+        ("bad_response", lambda r: httpx.Response(200, text="<html>")),
+        ("disconnected", lambda r: sse(HELLO, error=httpx.ReadError("reset"))),
+        ("bad_response", lambda r: sse(HELLO)),
+    ],
+)
+def test_an_error_says_what_was_wrong(reason, handler, caplog):
+    caplog.set_level("INFO", logger="gateway")
+    with serve(handler) as c:
+        chat(c, STREAM)
+        assert metric(c, f'llm_backend_errors_total{{reason="{reason}"}}') == 1
+        assert metric(c, 'llm_requests_total{outcome="error"}') == 1
+    assert f'"reason": "{reason}"' in caplog.text
+
+
+def test_a_success_and_a_refusal_have_no_reason():
+    for handler in (backend, lambda r: httpx.Response(400)):
+        with serve(handler) as c:
+            chat(c)
+            assert "llm_backend_errors_total{" not in c.get("/metrics").text

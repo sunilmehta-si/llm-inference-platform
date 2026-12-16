@@ -35,7 +35,17 @@ wired-memory limits automatically.
 ## Requests return 502/504 or a stream contains an error
 
 1. Check `/readyz` and backend logs.
-2. Inspect `llm_requests_total{outcome="error"}` and request-duration histograms.
+2. Read the reason in `llm_backend_errors_total{reason}`, or in the request's log line:
+
+   | Reason | Meaning |
+   |---|---|
+   | `connect` | the engine is not listening: stopped, still loading, or `BACKEND_URL` is wrong |
+   | `busy` | it answered 429 or 503; the client got a 503 with `Retry-After` |
+   | `timeout` | no answer, or no end of it, within `REQUEST_TIMEOUT_SECONDS` |
+   | `disconnected` | the connection broke while it was answering: look for a crash or an OOM kill |
+   | `status_500` and the like | its own error; its log has the cause |
+   | `bad_response` | not a completion, or a stream that ended early |
+
 3. Check model context limits, engine overload, and the configured deadline.
 4. Retest with a short prompt and low output-token limit.
 

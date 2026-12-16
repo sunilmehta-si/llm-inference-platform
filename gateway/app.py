@@ -361,6 +361,7 @@ def create_app(settings: Settings | None = None, transport=None):
                         "max_tokens that do not fit the model's context",
                     )
                 if upstream.status_code in BUSY:
+                    call.reason = "busy"
                     raise ApiError(
                         503,
                         "model_server_busy",
@@ -396,8 +397,8 @@ def create_app(settings: Settings | None = None, transport=None):
                     if not monitor.done or monitor.failed:
                         raise ValueError("Incomplete or failed backend stream")
                     call.outcome = "success"
-                except (httpx.HTTPError, TimeoutError, ValueError):
-                    call.outcome = "error"
+                except (httpx.HTTPError, TimeoutError, ValueError) as error:
+                    call.failed(error)
                     yield STREAM_FAILED
                     yield b"data: [DONE]\n\n"
                 finally:
@@ -414,9 +415,11 @@ def create_app(settings: Settings | None = None, transport=None):
                     "X-Accel-Buffering": "no",
                 },
             )
-        except (TimeoutError, httpx.TimeoutException):
+        except (TimeoutError, httpx.TimeoutException) as error:
+            call.failed(error)
             raise ApiError(504, "model_server_timeout", "Backend request timed out") from None
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError) as error:
+            call.failed(error)
             raise ApiError(502, "model_server_error", "Backend request failed") from None
         except ClientGone:
             call.outcome = "cancelled"

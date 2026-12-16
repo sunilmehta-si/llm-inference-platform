@@ -7,6 +7,7 @@ import json
 import logging
 import time
 
+import httpx
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
 from gateway.protocol import StreamMonitor
@@ -37,6 +38,9 @@ class Telemetry:
         self.rejected = counter("llm_rejected_total", "Rejected requests", "reason")
         self.completion_tokens = counter("llm_completion_tokens_total", "Backend-reported tokens")
         self.prompt_tokens = counter("llm_prompt_tokens_total", "Backend-reported prompt tokens")
+        self.backend_errors = counter(
+            "llm_backend_errors_total", "What was wrong when a request ended in error", "reason"
+        )
         self.reloads = counter(
             "llm_api_keys_reloads_total", "Reads of a changed keys file", "outcome"
         )
@@ -80,11 +84,26 @@ class Call:
         self.arrived = self.clock()
         self.ttft = self.last_token = None
         self.outcome = "error"
+        self.reason = "unknown"
         self.prompt_tokens = self.completion_tokens = 0
 
     @property
     def elapsed(self) -> float:
         return self.clock() - self.arrived
+
+    def failed(self, error: Exception):
+        """Name the fault for the metric and the log; the client is told only which status."""
+        self.outcome = "error"
+        if isinstance(error, httpx.HTTPStatusError):
+            self.reason = f"status_{error.response.status_code}"
+        elif isinstance(error, httpx.ConnectError | httpx.ConnectTimeout):
+            self.reason = "connect"
+        elif isinstance(error, TimeoutError | httpx.TimeoutException):
+            self.reason = "timeout"
+        elif isinstance(error, httpx.HTTPError):
+            self.reason = "disconnected"
+        else:
+            self.reason = "bad_response"
 
     def saw(self, monitor: StreamMonitor):
         """After each chunk of a stream."""
@@ -105,6 +124,8 @@ class Call:
     def end(self):
         t = self.telemetry
         t.requests.labels(self.outcome).inc()
+        if self.outcome == "error":
+            t.backend_errors.labels(self.reason).inc()
         t.duration.labels(self.mode).observe(self.elapsed)
         if self.outcome == "success" and self.per_token is not None:
             t.per_token.observe(self.per_token)
@@ -115,6 +136,7 @@ class Call:
             "client": self.client,
             "mode": self.mode,
             "outcome": self.outcome,
+            **({"reason": self.reason} if self.outcome == "error" else {}),
             "seconds": round(self.elapsed, 3),
             "ttft_seconds": None if self.ttft is None else round(self.ttft, 3),
             "prompt_tokens": self.prompt_tokens,
