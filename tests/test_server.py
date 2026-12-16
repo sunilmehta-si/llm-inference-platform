@@ -16,8 +16,8 @@ from scripts.stub_engine import Engine
 
 
 @contextmanager
-def running(delay=0.0, repeat=1, **changes):
-    engine = Engine(("127.0.0.1", 0), MODEL, delay, repeat=repeat)
+def running(delay=0.0, repeat=1, engine_key=None, **changes):
+    engine = Engine(("127.0.0.1", 0), MODEL, delay, engine_key, repeat)
     threading.Thread(target=engine.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{engine.server_port}"
     app = create_app(settings(backend_url=url, **changes))
@@ -115,3 +115,14 @@ def test_a_body_that_never_finishes_is_cut_off_before_the_key_is_checked():
             answer += data
         assert answer.startswith(b"HTTP/1.1 408") and b"body_timeout" in answer
         assert metric(client, 'llm_rejected_total{reason="body_timeout"}') == 1
+
+
+def test_the_engine_gets_its_own_key_and_never_the_clients():
+    with running(engine_key="engine-secret", backend_api_key="engine-secret") as (client, _):
+        assert client.get("/readyz").status_code == 200
+        answer = client.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS)
+        assert answer.status_code == 200
+    with running(engine_key="engine-secret") as (client, _):
+        assert client.get("/readyz").json() == {"status": "backend_unavailable"}
+        answer = client.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS)
+        assert answer.status_code == 502  # the gateway's mistake, not a 401 for the client

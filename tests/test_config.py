@@ -29,6 +29,8 @@ def from_env(monkeypatch, **env):
         ("MAX_OUTPUT_TOKENS", ""),
         ("BACKEND_URL", "engine:8001"),
         ("MODEL_ID", " "),
+        ("BACKEND_API_KEY", "key\n"),
+        ("BACKEND_API_KEY", "k\u00e9y"),
     ],
 )
 def test_a_bad_value_names_its_variable(monkeypatch, name, value):

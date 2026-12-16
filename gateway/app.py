@@ -215,11 +215,16 @@ def create_app(settings: Settings | None = None, transport=None):
     )
     telemetry.watch(admission)
 
+    engine_key = {}
+    if settings.backend_api_key:
+        engine_key["Authorization"] = f"Bearer {settings.backend_api_key}"
+
     @asynccontextmanager
     async def lifespan(app):
         log_to_stderr()
         async with httpx.AsyncClient(
             base_url=settings.backend_url,
+            headers=engine_key,
             transport=transport,
             timeout=httpx.Timeout(settings.request_timeout, connect=5),
             limits=httpx.Limits(max_connections=settings.max_inflight + 2),

@@ -17,6 +17,7 @@ class Settings:
     api_key: str = env("GATEWAY_API_KEY", "")
     api_keys_file: str = env("API_KEYS_FILE", "")
     backend_url: str = env("BACKEND_URL", "http://127.0.0.1:8001")
+    backend_api_key: str = env("BACKEND_API_KEY", "")
     model: str = env("MODEL_ID", "mlx-community/Qwen2.5-7B-Instruct-4bit")
     max_inflight: int = env("MAX_INFLIGHT", 4)
     max_inflight_per_key: int = env("MAX_INFLIGHT_PER_KEY", 0)
@@ -39,6 +40,9 @@ class Settings:
             raise ValueError("BACKEND_URL must be an HTTP(S) URL without credentials")
         if url.path not in {"", "/"} or url.query or url.fragment:
             raise ValueError("BACKEND_URL must be an origin without a path, query, or fragment")
+        key = self.backend_api_key
+        if not key.isascii() or not key.isprintable() or key != key.strip():
+            raise ValueError("BACKEND_API_KEY must be printable ASCII with no space around it")
         if not self.model.strip():
             raise ValueError("MODEL_ID must name the model the backend serves")
         for item in fields(self):
