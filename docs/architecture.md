@@ -4,7 +4,8 @@
 
 1. The ASGI layer bounds POST bodies, including bodies without Content-Length.
 2. The API validates a bearer key, configured model, request schema, and output limit.
-3. A process-local token bucket and inflight counter admit or reject the request.
+3. Process-local counters admit the request, let it wait in a bounded line, or reject it: running requests
+   in all and per key, and requests and tokens per minute for each key.
 4. The gateway forwards to a fixed backend origin. Clients cannot choose a backend URL.
 5. JSON responses are bounded by a deadline; SSE is inspected while passing bytes downstream.
 6. Completion, error, timeout, and cancellation close the upstream response and release capacity.
@@ -19,7 +20,7 @@ any other engine error as a 502. The engine's own message is never passed on.
 The gateway does not implement inference kernels, KV cache allocation, model batching,
 or GPU scheduling. Those remain engine responsibilities. It adds an operational boundary:
 small accepted API, authentication, bounded admission, predictable failure responses, and
-low-cardinality telemetry. There is one demo API key, one model, and one gateway process.
+low-cardinality telemetry. There is one model and one gateway process.
 
 Local inference runs natively on macOS. The Apple GPU uses Metal through MLX. Docker and Helm
 are for the portable gateway, monitoring, and separately described Linux NVIDIA deployment.

@@ -6,8 +6,6 @@
 
 Built by [Sunil Mehta](https://github.com/sunilmehta-si), Lead DevOps, MLOps & Platform Engineer.
 
-[![CI](https://github.com/sunilmehta-si/llm-inference-platform/actions/workflows/ci.yaml/badge.svg)](https://github.com/sunilmehta-si/llm-inference-platform/actions/workflows/ci.yaml)
-
 **[Full local walkthrough](docs/local-walkthrough.md)** · **[Measured GPU results](benchmarks/README.md)**
 
 This project explores the operational side of LLM inference: streaming, admission control,
@@ -29,11 +27,11 @@ flowchart LR
 
 | Component | Responsibility |
 |---|---|
-| Gateway | Bearer authentication, model allowlist, body/output limits, rate limiting, bounded concurrency, streaming proxy, timeouts |
+| Gateway | A key per client, model allowlist, body/output limits, request and token rates, bounded concurrency with an optional line, streaming proxy, deadlines |
 | Browser chat | Streaming conversation, model readiness, token/temperature controls, stop generation, per-request timing |
 | Engine | Model loading, tokenization, inference, batching, KV cache; engine-owned scheduling |
 | Benchmark | First-content latency, completion latency, reported token throughput, errors, hardware/config metadata |
-| Monitoring | Request outcomes, inflight requests, latency histograms, reported output tokens |
+| Monitoring | Request outcomes and why they failed, inflight and waiting requests, latency histograms, reported tokens, tested alerts |
 | Helm | Portable gateway and an optional NVIDIA Linux deployment blueprint |
 
 ## Quick start on Apple Silicon
@@ -96,6 +94,33 @@ The supported API surface is intentionally small: text messages, `max_tokens` (o
 full OpenAI API compatibility; tools, images, `n` above 1, JSON schemas and arbitrary model
 switching are rejected, not ignored. `user` is accepted and not passed on. The engine API remains reachable only on loopback.
 
+## Configuration
+
+The gateway reads environment variables. `python -m gateway check` prints what is in force, without secrets,
+and a wrong value stops the start with one line that names the variable. In the Helm chart, set any of them
+under `gateway.env`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GATEWAY_API_KEY` | | One key for every client. This or the next is required |
+| `API_KEYS_FILE` | | `name:key` lines, one per client; read again when the file changes |
+| `BACKEND_URL` | `http://127.0.0.1:8001` | The engine |
+| `BACKEND_API_KEY` | | The engine's own key, if it asks for one |
+| `MODEL_ID` | `mlx-community/Qwen2.5-7B-Instruct-4bit` | The one model clients may name |
+| `MAX_INFLIGHT` | `4` | Requests running at once |
+| `MAX_INFLIGHT_PER_KEY` | `0` | The same for one key; 0 is no limit of its own |
+| `MAX_QUEUED` | `0` | Requests that may wait for a slot; 0 refuses at once |
+| `QUEUE_TIMEOUT_SECONDS` | `5` | How long they may wait |
+| `REQUESTS_PER_MINUTE` | `60` | Per key |
+| `TOKENS_PER_MINUTE` | `0` | Per key, prompt and output together; 0 is no budget |
+| `REQUEST_TIMEOUT_SECONDS` | `120` | From a request's arrival to its last byte |
+| `BODY_TIMEOUT_SECONDS` | `10` | For the upload of the request |
+| `MAX_BODY_BYTES` | `65536` | Larger requests get a 413 |
+| `MAX_OUTPUT_TOKENS` | `512` | The most `max_tokens` may ask for |
+
+Every response carries an `X-Request-ID`, the client's own if it sent one. The gateway logs one JSON line per
+request with that id, the client's name, outcome, time and tokens, and never a prompt, an answer or a key.
+
 ## Measure inference
 
 ```bash
@@ -116,7 +141,9 @@ export MODEL_REVISION="$(cat "$HOME/.cache/huggingface/hub/models--mlx-community
 Warmup requests are excluded. Token counts come from backend usage fields; missing usage is
 recorded as unavailable, never estimated from chunks or words. TTFT means the first non-empty
 content/reasoning delta observed by the client. End-to-end throughput includes prompt processing
-and queueing; it is not isolated decode throughput. Any failed measured request makes the command
+and queueing; time per output token is the pace after the first token. `--rate 2` sends two requests a
+second on average without waiting for answers, which shows overload where `--concurrency` cannot, and
+`python -m scripts.compare` sets two reports side by side. Any failed measured request makes the command
 exit unsuccessfully while preserving the report.
 
 See [benchmark evidence](benchmarks/README.md) and [measurement methodology](docs/benchmarking.md).
@@ -134,6 +161,9 @@ make observability
 - Prometheus: <http://127.0.0.1:9090>
 - Grafana: <http://127.0.0.1:3000>, provisioned read-only dashboard
 - Raw gateway metrics: <http://127.0.0.1:8000/metrics>
+
+[Five alerts](deploy/prometheus/alerts.yaml) cover the gateway down, the model not served, the engine down, over
+5% of requests failing, and sustained rejections; `make alerts-check` runs their tests with promtool.
 
 The local stack contains no NVIDIA DCGM metrics. Gateway latency and token throughput are
 application measurements, not GPU utilization. Host memory metadata is not a measured GPU
@@ -201,11 +231,12 @@ Further discussion: [architecture and tradeoffs](docs/architecture.md).
 gateway/                 API, configuration, SSE inspection
 scripts/                 startup, smoke test, streaming benchmark
 tests/                   deterministic operational regression tests
+e2e/                     the chart on a kind cluster, with a stub engine
 deploy/compose.yaml      local monitoring
 deploy/helm/inference/   Kubernetes deployment profiles
 docs/                    architecture, runbooks, deployment, measurement
 benchmarks/              reproducible measured evidence
-.github/workflows/       automated validation and container build
+.github/workflows/       validation, and the release of the image and chart
 ```
 
 ## References
