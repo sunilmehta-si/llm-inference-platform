@@ -6,8 +6,13 @@ what metrics and logs show, so it must not be a secret. Only SHA-256 digests sta
 
 import hashlib
 import hmac
+import logging
+import os
 import re
+import time
 from pathlib import Path
+
+logger = logging.getLogger("gateway")
 
 DEFAULT = "default"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -40,15 +45,51 @@ def parse(text: str, source: str) -> dict[str, bytes]:
 
 
 class Keys:
-    def __init__(self, single: str = "", path: str = ""):
-        self.digests = parse(Path(path).read_text(), "API_KEYS_FILE") if path else {}
-        if single:
-            if DEFAULT in self.digests:
+    LOOK_EVERY = 5  # seconds between looks at the file, so a flood of requests is not one of stats
+
+    def __init__(self, single="", path="", clock=time.monotonic, on_reload=lambda outcome: None):
+        self.single, self.path = single, path
+        self.clock, self.on_reload = clock, on_reload
+        self.looked, self.seen = clock(), self.signature()
+        self.digests = self.load()
+
+    def load(self) -> dict[str, bytes]:
+        found = parse(Path(self.path).read_text(), "API_KEYS_FILE") if self.path else {}
+        if self.single:
+            if DEFAULT in found:
                 raise ValueError(f"{DEFAULT} in API_KEYS_FILE is the name of GATEWAY_API_KEY")
-            self.digests[DEFAULT] = digest(single)
+            found[DEFAULT] = digest(self.single)
+        return found
+
+    def signature(self):
+        """Changes whenever the file does, also when another file takes its place."""
+        try:
+            stat = os.stat(self.path) if self.path else None
+        except OSError:
+            return "missing"
+        return stat and (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
+    def refresh(self):
+        """Read a changed file. One that cannot be used leaves the keys in force as they were."""
+        if not self.path or self.clock() - self.looked < self.LOOK_EVERY:
+            return
+        self.looked = self.clock()
+        current = self.signature()
+        if current == self.seen:
+            return
+        self.seen = current
+        try:
+            self.digests = self.load()
+        except (OSError, ValueError) as error:
+            logger.error("API keys not reloaded, the earlier ones stay in force: %s", error)
+            self.on_reload("error")
+        else:
+            logger.info("API keys reloaded: %d clients", len(self.digests))
+            self.on_reload("ok")
 
     def client(self, authorization: str | None) -> str | None:
         """The name behind an Authorization header, or None. Compares every key, in fixed time."""
+        self.refresh()
         scheme, _, token = (authorization or "").partition(" ")
         given, name = digest(token.strip()), None
         for candidate, known in self.digests.items():

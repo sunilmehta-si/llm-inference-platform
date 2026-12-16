@@ -53,3 +53,45 @@ def test_default_may_not_have_two_keys(tmp_path):
     path.write_text(f"default:{A}")
     with pytest.raises(ValueError, match="GATEWAY_API_KEY"):
         Keys(KEY, str(path))
+
+
+def test_a_rotated_file_takes_effect_without_a_restart(tmp_path):
+    clock = iter(range(0, 1000, 10)).__next__
+    path = tmp_path / "keys"
+    path.write_text(f"shop:{A}")
+    seen = []
+    keys = Keys(KEY, str(path), clock=clock, on_reload=seen.append)
+    assert keys.client(f"Bearer {A}") == "shop" and seen == []
+
+    # As Kubernetes updates a mounted Secret: a new file takes the old one's place.
+    (tmp_path / "new").write_text(f"shop:{B}")
+    (tmp_path / "new").replace(path)
+    assert keys.client(f"Bearer {B}") == "shop"
+    assert keys.client(f"Bearer {A}") is None and keys.client(f"Bearer {KEY}") == "default"
+    assert seen == ["ok"]
+
+
+def test_a_broken_update_keeps_the_keys_in_force(tmp_path, caplog):
+    clock = iter(range(0, 1000, 10)).__next__
+    path = tmp_path / "keys"
+    path.write_text(f"shop:{A}")
+    seen = []
+    keys = Keys("", str(path), clock=clock, on_reload=seen.append)
+    path.write_text("shop:too-short")
+    assert keys.client(f"Bearer {A}") == "shop"
+    assert keys.client(f"Bearer {A}") == "shop" and seen == ["error"]  # reported once
+    assert "line 1" in caplog.text and "too-short" not in caplog.text
+    path.unlink()
+    assert keys.client(f"Bearer {A}") == "shop" and seen == ["error", "error"]
+
+
+def test_the_file_is_looked_at_no_more_than_once_in_five_seconds(tmp_path):
+    now = [0.0]
+    path = tmp_path / "keys"
+    path.write_text(f"shop:{A}")
+    keys = Keys("", str(path), clock=lambda: now[0])
+    path.write_text(f"search:{B}")
+    now[0] = 4.9
+    assert keys.client(f"Bearer {B}") is None
+    now[0] = 5.0
+    assert keys.client(f"Bearer {B}") == "search"

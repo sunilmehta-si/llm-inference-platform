@@ -162,7 +162,14 @@ def create_app(settings: Settings | None = None, transport=None):
         registry=registry,
     )
     tokens = Counter("llm_completion_tokens_total", "Backend-reported tokens", registry=registry)
-    keys = Keys(settings.api_key, settings.api_keys_file)
+    reloads = Counter(
+        "llm_api_keys_reloads_total", "Reads of a changed keys file", ["outcome"], registry=registry
+    )
+    keys = Keys(
+        settings.api_key,
+        settings.api_keys_file,
+        on_reload=lambda outcome: reloads.labels(outcome).inc(),
+    )
     admission = Admission(settings.max_inflight, settings.requests_per_minute)
     inflight.set_function(lambda: admission.active)
 
