@@ -31,6 +31,7 @@ STREAM_FAILED = (
 )
 REFUSED = {400, 404, 413, 422}
 BUSY = {429, 503}
+DEFAULT_MAX_TOKENS = 128
 
 
 def retry_after(upstream: httpx.Response) -> str:
@@ -48,7 +49,7 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str
     messages: list[Message] = Field(min_length=1, max_length=64)
-    max_tokens: int = Field(default=128, ge=1, le=4096)
+    max_tokens: int | None = Field(default=None, ge=1)
     temperature: float = Field(default=0.2, ge=0, le=2)
     stream: bool = False
     stream_options: dict[str, bool] | None = None
@@ -236,7 +237,8 @@ def create_app(settings: Settings | None = None, transport=None):
         if body.model != settings.model:
             rejected.labels("model").inc()
             raise ApiError(404, "model_not_found", "Model is not configured")
-        if body.max_tokens > settings.max_output_tokens:
+        max_tokens = body.max_tokens or min(DEFAULT_MAX_TOKENS, settings.max_output_tokens)
+        if max_tokens > settings.max_output_tokens:
             rejected.labels("output_limit").inc()
             raise ApiError(
                 400, "max_tokens_too_high", f"max_tokens is over {settings.max_output_tokens}"
@@ -252,7 +254,7 @@ def create_app(settings: Settings | None = None, transport=None):
         outcome = "error"
         try:
             async with asyncio.timeout(settings.request_timeout):
-                payload = body.model_dump(exclude_none=True)
+                payload = body.model_dump(exclude_none=True) | {"max_tokens": max_tokens}
                 if body.stream:
                     payload["stream_options"] = {"include_usage": True}
                 client = request.app.state.client
