@@ -51,6 +51,11 @@ class Telemetry:
             "Time to first content in a stream",
             (0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30),
         )
+        self.per_token = histogram(
+            "llm_time_per_output_token_seconds",
+            "Mean time between a stream's tokens after the first",
+            (0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.2, 0.5, 1),
+        )
         self.queue_seconds = histogram(
             "llm_queue_seconds",
             "Time a request waited for a slot, given one or not",
@@ -73,7 +78,7 @@ class Call:
         self.telemetry, self.name, self.client, self.mode = telemetry, name, client, mode
         self.clock = clock or time.monotonic
         self.arrived = self.clock()
-        self.ttft = None
+        self.ttft = self.last_token = None
         self.outcome = "error"
         self.prompt_tokens = self.completion_tokens = 0
 
@@ -87,10 +92,22 @@ class Call:
             self.ttft = self.elapsed
             self.telemetry.ttft.observe(self.ttft)
 
+        if monitor.done and self.last_token is None:
+            self.last_token = self.elapsed
+
+    @property
+    def per_token(self) -> float | None:
+        """Decoding speed as the reader sees it: the pace after the first token."""
+        if self.ttft is None or self.last_token is None or self.completion_tokens < 2:
+            return None
+        return (self.last_token - self.ttft) / (self.completion_tokens - 1)
+
     def end(self):
         t = self.telemetry
         t.requests.labels(self.outcome).inc()
         t.duration.labels(self.mode).observe(self.elapsed)
+        if self.outcome == "success" and self.per_token is not None:
+            t.per_token.observe(self.per_token)
         t.prompt_tokens.inc(self.prompt_tokens)
         t.completion_tokens.inc(self.completion_tokens)
         line = {
