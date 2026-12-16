@@ -188,6 +188,28 @@ async def test_capacity_and_cancellation_release():
         assert "llm_inflight 0.0" in (await c.get("/metrics")).text
 
 
+async def test_the_wait_for_a_slot_counts_towards_the_deadline():
+    async def blocked(request):
+        await asyncio.Event().wait()
+
+    app = create_app(
+        settings(max_inflight=1, max_queued=1, request_timeout=0.5), httpx.MockTransport(blocked)
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as c,
+    ):
+        start = asyncio.get_running_loop().time()
+        both = await asyncio.gather(
+            *(c.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS) for _ in range(2))
+        )
+        assert [response.status_code for response in both] == [504, 504]
+        assert asyncio.get_running_loop().time() - start < 0.9  # not one timeout after the other
+
+
 async def test_chunked_body_limit():
     async def chunks():
         yield b"x" * 40000

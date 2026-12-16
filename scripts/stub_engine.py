@@ -7,9 +7,10 @@
   GET  /metrics              the two vLLM series the dashboard and alerts read
 
   python scripts/stub_engine.py [--port 8001] [--model stub] [--delay 0.0] [--api-key KEY]
+                                 [--repeat 1]
 
---delay is the pause before each streamed token. A prompt of more than 1,000 words is refused with a
-400, as vLLM refuses one that does not fit the context.
+--delay is the pause before each streamed token; --repeat says the answer that many times. A prompt
+of more than 1,000 words is refused with a 400, as vLLM refuses one that does not fit the context.
 """
 
 import argparse
@@ -25,9 +26,9 @@ CONTEXT_WORDS = 1000
 class Engine(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, model="stub", delay=0.0, api_key=None):
+    def __init__(self, address, model="stub", delay=0.0, api_key=None, repeat=1):
         super().__init__(address, Handler)
-        self.model, self.delay, self.api_key = model, delay, api_key
+        self.model, self.delay, self.api_key, self.repeat = model, delay, api_key, repeat
         self.lock = threading.Lock()
         self.stats = {"requests": 0, "running": 0, "abandoned": 0}
 
@@ -87,7 +88,8 @@ class Handler(BaseHTTPRequestHandler):
         if words > CONTEXT_WORDS:
             return self.answer(400, {"error": {"message": f"context is {CONTEXT_WORDS} words"}})
         self.server.count("requests")
-        tokens = re.findall(r"\S+\s*", f"Answer to: {question}")[: body.get("max_tokens") or None]
+        text = " ".join([f"Answer to: {question}"] * self.server.repeat)
+        tokens = re.findall(r"\S+\s*", text)[: body.get("max_tokens") or None]
         usage = {"prompt_tokens": words, "completion_tokens": len(tokens)}
         usage["total_tokens"] = sum(usage.values())
         head = {"id": "stub", "created": 0, "model": self.server.model}
@@ -135,8 +137,11 @@ def main():
     parser.add_argument("--model", default="stub")
     parser.add_argument("--delay", type=float, default=0.0)
     parser.add_argument("--api-key")
+    parser.add_argument("--repeat", type=int, default=1)
     args = parser.parse_args()
-    Engine((args.host, args.port), args.model, args.delay, args.api_key).serve_forever()
+    Engine(
+        (args.host, args.port), args.model, args.delay, args.api_key, args.repeat
+    ).serve_forever()
 
 
 if __name__ == "__main__":

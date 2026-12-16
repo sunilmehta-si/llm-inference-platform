@@ -313,6 +313,10 @@ def create_app(settings: Settings | None = None, transport=None):
         upstream = None
         owns_slot = True
 
+        def remaining() -> float:
+            """One deadline from arrival to the last byte, the wait for a slot included."""
+            return max(0.001, settings.request_timeout - call.elapsed)
+
         async def finish():
             """Give the slot back and record the outcome, whatever became of the upstream."""
             try:
@@ -324,7 +328,7 @@ def create_app(settings: Settings | None = None, transport=None):
                 call.end()
 
         try:
-            async with asyncio.timeout(settings.request_timeout):
+            async with asyncio.timeout(remaining()):
                 payload = body.model_dump(exclude_none=True) | {"max_tokens": max_tokens}
                 if body.stream:
                     payload["stream_options"] = {"include_usage": True}
@@ -366,8 +370,7 @@ def create_app(settings: Settings | None = None, transport=None):
                 wants_usage = bool((body.stream_options or {}).get("include_usage"))
                 monitor = StreamMonitor(keep_usage=wants_usage)
                 try:
-                    remaining = max(0.001, settings.request_timeout - call.elapsed)
-                    async with asyncio.timeout(remaining):
+                    async with asyncio.timeout(remaining()):
                         async for chunk in upstream.aiter_bytes():
                             whole = monitor.feed(chunk)
                             call.saw(monitor)

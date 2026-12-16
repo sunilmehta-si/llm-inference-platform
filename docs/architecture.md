@@ -32,9 +32,10 @@ partial lines, detects first non-empty generated content, reads reported complet
 and recognizes the terminal marker. A missing `[DONE]` or upstream error is a failed stream.
 Benchmarks exclude failed streams from successful latency percentiles and count failures separately.
 
-The configured timeout covers upstream work and streamed reads. A slow downstream can still
-hold a slot during backpressure; a public deployment needs connection/read deadlines at its
-ingress as well. Body buffering likewise needs an ingress upload deadline in a public deployment.
+One deadline, `REQUEST_TIMEOUT_SECONDS`, runs from a request's arrival to its last byte: the wait for a
+slot, the engine's work, and the writes to the client. A client that stops reading therefore loses its
+slot, and the engine its request, at the deadline and not before. Uploads are outside it; a public
+deployment needs a body deadline at its ingress.
 
 ## Telemetry and credentials
 

@@ -16,8 +16,8 @@ from scripts.stub_engine import Engine
 
 
 @contextmanager
-def running(delay=0.0, **changes):
-    engine = Engine(("127.0.0.1", 0), MODEL, delay)
+def running(delay=0.0, repeat=1, **changes):
+    engine = Engine(("127.0.0.1", 0), MODEL, delay, repeat=repeat)
     threading.Thread(target=engine.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{engine.server_port}"
     app = create_app(settings(backend_url=url, **changes))
@@ -90,3 +90,15 @@ def test_a_burst_waits_in_line_and_a_client_that_leaves_gives_up_its_place():
         assert all(c.recv(64).startswith(b"HTTP/1.1 200") for c in burst)
         until(lambda: metric(client, "llm_inflight") == 0)
         assert engine.stats["requests"] == 3 and metric(client, "llm_queued") == 0
+
+
+def test_a_client_that_stops_reading_loses_its_slot_at_the_deadline():
+    big = {**STREAM, "messages": [{"role": "user", "content": "x" * 30000}], "max_tokens": 2000}
+    limits = {"max_output_tokens": 2000, "request_timeout": 1}
+    with running(repeat=600, **limits) as (client, engine):  # about 18 MB, past any socket buffer
+        connection = raw_request(client, big)
+        until(lambda: metric(client, "llm_inflight") == 1)
+        until(lambda: metric(client, "llm_inflight") == 0)
+        until(lambda: engine.stats["running"] == 0)
+        assert metric(client, 'llm_requests_total{outcome="cancelled"}') == 1
+        connection.close()
