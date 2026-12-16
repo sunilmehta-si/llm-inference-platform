@@ -13,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from gateway.config import Settings
 from gateway.errors import HANDLERS, ApiError, invalid_request
@@ -50,9 +50,20 @@ class ChatRequest(BaseModel):
     model: str
     messages: list[Message] = Field(min_length=1, max_length=64)
     max_tokens: int | None = Field(default=None, ge=1)
+    max_completion_tokens: int | None = Field(default=None, ge=1)
     temperature: float = Field(default=0.2, ge=0, le=2)
     stream: bool = False
     stream_options: dict[str, bool] | None = None
+
+    @model_validator(mode="after")
+    def one_output_limit(self):
+        """OpenAI renamed max_tokens; the model server gets the old name, which all of them know."""
+        new, old = self.max_completion_tokens, self.max_tokens
+        if new is not None:
+            if old is not None and old != new:
+                raise ValueError("max_tokens and max_completion_tokens differ")
+            self.max_tokens, self.max_completion_tokens = new, None
+        return self
 
 
 class BodyLimit:
