@@ -6,15 +6,19 @@
   GET  /stats                requests answered, streams running now, streams the client left early
   GET  /metrics              the two vLLM series the dashboard and alerts read
 
-  python scripts/stub_engine.py [--port 8001] [--model stub] [--delay 0.0] [--api-key KEY]
+  python scripts/stub_engine.py [MODEL] [--port 8001] [--delay 0.0] [--api-key KEY]
                                  [--repeat 1]
 
 --delay is the pause before each streamed token; --repeat says the answer that many times. A prompt
 of more than 1,000 words is refused with a 400, as vLLM refuses one that does not fit the context.
+
+It is started as `vllm serve` is: the model first, the key from VLLM_API_KEY too, and the options
+that only a real engine has (--max-model-len) are ignored.
 """
 
 import argparse
 import json
+import os
 import re
 import threading
 import time
@@ -132,13 +136,13 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description="A stand-in for the vLLM server")
+    parser.add_argument("model", nargs="?", default="stub")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8001)
-    parser.add_argument("--model", default="stub")
     parser.add_argument("--delay", type=float, default=0.0)
-    parser.add_argument("--api-key")
+    parser.add_argument("--api-key", default=os.environ.get("VLLM_API_KEY"))
     parser.add_argument("--repeat", type=int, default=1)
-    args = parser.parse_args()
+    args, _ = parser.parse_known_args()
     Engine(
         (args.host, args.port), args.model, args.delay, args.api_key, args.repeat
     ).serve_forever()
