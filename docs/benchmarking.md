@@ -10,6 +10,7 @@ Recorded fields:
 |---|---|
 | TTFT | Client start to first non-empty content/reasoning SSE delta |
 | Completion latency | Client start to complete terminal stream |
+| Seconds per output token | First content to the end of the answer / (reported output tokens - 1) |
 | Aggregate output tokens/s | Sum of successful backend-reported output tokens / measured batch wall time |
 | Per-request end-to-end tokens/s | Reported output tokens / total request duration |
 | p50 / p95 | Linearly interpolated percentiles of successful requests |
@@ -19,6 +20,14 @@ Reports include engine/version (supplied explicitly), model ID, OS, chip, memory
 request count, concurrency, output-token limit, and per-request observations. The benchmark
 does not measure GPU utilization, energy, token correctness, or accuracy. It records no API
 key, prompt text, output text, local username, hostname, or hardware serial number.
+
+There are two ways to load the gateway:
+
+- `--concurrency N` (closed loop): each of N clients sends its next request when the last is answered. A
+  slow server is asked less, so this measures throughput and cannot show overload.
+- `--rate R` (open loop): R requests a second on average, with random gaps, whether or not the earlier
+  ones are answered, as separate users would. If the server is too slow, requests pile up and the report
+  shows waiting or 429s. `--seed` repeats the same arrival times.
 
 Important interpretation:
 
