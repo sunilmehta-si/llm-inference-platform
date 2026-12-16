@@ -6,6 +6,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Header, Request
@@ -45,6 +46,14 @@ class Message(BaseModel):
     content: str = Field(min_length=1, max_length=32000)
 
 
+StopText = Annotated[str, Field(min_length=1, max_length=256)]
+
+
+class ResponseFormat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["text", "json_object"]
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str
@@ -52,6 +61,15 @@ class ChatRequest(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1)
     max_completion_tokens: int | None = Field(default=None, ge=1)
     temperature: float = Field(default=0.2, ge=0, le=2)
+    top_p: float | None = Field(default=None, gt=0, le=1)
+    stop: StopText | Annotated[list[StopText], Field(min_length=1, max_length=4)] | None = None
+    seed: int | None = Field(default=None, ge=-(2**63), lt=2**63)
+    presence_penalty: float | None = Field(default=None, ge=-2, le=2)
+    frequency_penalty: float | None = Field(default=None, ge=-2, le=2)
+    response_format: ResponseFormat | None = None
+    # SDKs send these; one answer is all the gateway gives, and who the user is stays here.
+    n: Literal[1] | None = Field(default=None, exclude=True)
+    user: str | None = Field(default=None, max_length=256, exclude=True)
     stream: bool = False
     stream_options: dict[str, bool] | None = None
 

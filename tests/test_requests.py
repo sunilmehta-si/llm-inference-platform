@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from support import PAYLOAD, backend, chat, serve
 
 
@@ -30,3 +31,48 @@ def test_max_completion_tokens_is_the_newer_name_for_max_tokens():
     both = {**PAYLOAD, "max_tokens": 10, "max_completion_tokens": 50}
     assert sent(both) == (422, None)
     assert sent({**both, "max_tokens": 50})[0] == 200
+
+
+SAMPLING = {
+    "top_p": 0.9,
+    "stop": ["\n\n", "END"],
+    "seed": 7,
+    "presence_penalty": 0.5,
+    "frequency_penalty": -0.5,
+    "response_format": {"type": "json_object"},
+}
+
+
+def test_sampling_fields_reach_the_model_server_unchanged():
+    status, body = sent({**PAYLOAD, **SAMPLING})
+    assert status == 200
+    assert {name: body[name] for name in SAMPLING} == SAMPLING
+    assert sent({**PAYLOAD, "stop": "END"})[1]["stop"] == "END"
+    assert not set(SAMPLING) & set(sent(PAYLOAD)[1])  # nothing invented when left out
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"top_p": 0},
+        {"top_p": 1.1},
+        {"stop": []},
+        {"stop": ["a", "b", "c", "d", "e"]},
+        {"stop": ""},
+        {"stop": "x" * 257},
+        {"seed": 2**63},
+        {"presence_penalty": 2.1},
+        {"frequency_penalty": -2.1},
+        {"response_format": {"type": "json_schema"}},
+        {"response_format": {"type": "json_object", "extra": 1}},
+        {"n": 2},
+    ],
+)
+def test_out_of_range_values_are_refused_before_the_model_server(field):
+    assert sent({**PAYLOAD, **field}) == (422, None)
+
+
+def test_n_of_one_and_user_are_accepted_and_kept_here():
+    status, body = sent({**PAYLOAD, "n": 1, "user": "customer-42"})
+    assert status == 200
+    assert "customer-42" not in json.dumps(body) and "n" not in body

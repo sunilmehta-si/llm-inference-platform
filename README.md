@@ -90,9 +90,11 @@ curl -N http://127.0.0.1:8000/v1/chat/completions \
   -d '{"model":"mlx-community/Qwen2.5-7B-Instruct-4bit","messages":[{"role":"user","content":"Explain KV caching in three sentences."}],"max_tokens":128,"stream":true}'
 ```
 
-The supported API surface is intentionally small: text messages, temperature, output limit,
-JSON or streaming responses. It does not claim full OpenAI API compatibility; tools, images,
-and arbitrary model switching are rejected. The engine API remains reachable only on loopback.
+The supported API surface is intentionally small: text messages, `max_tokens` (or
+`max_completion_tokens`), `temperature`, `top_p`, `stop`, `seed`, the two penalties,
+`response_format` of `text` or `json_object`, and JSON or streaming responses. It does not claim
+full OpenAI API compatibility; tools, images, `n` above 1, JSON schemas and arbitrary model
+switching are rejected, not ignored. `user` is accepted and not passed on. The engine API remains reachable only on loopback.
 
 ## Measure inference
 
