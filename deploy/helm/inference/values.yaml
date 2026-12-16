@@ -6,10 +6,25 @@ gateway:
   model: Qwen/Qwen2.5-7B-Instruct
   maxInflight: 4
   requestsPerMinute: 60
+  requestTimeoutSeconds: 120
+  # Any other setting of the gateway by its variable (see .env.example), such as MAX_QUEUED: 8.
+  env: {}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: "1", memory: 512Mi}
 engine:
   enabled: false
   image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
   model: Qwen/Qwen2.5-7B-Instruct
+  # A commit of the model repository; empty follows its default branch.
+  revision: ""
+  # The context in tokens, and how many requests run at once; gateway.maxInflight should not be lower.
+  maxModelLen: 4096
+  maxNumSeqs: 4
+  extraArgs: []
+  resources:
+    requests: {cpu: "2", memory: 8Gi, nvidia.com/gpu: "1"}
+    limits: {cpu: "8", memory: 24Gi, nvidia.com/gpu: "1"}
   storageSize: 30Gi
   nodeSelector: {}
   tolerations: []

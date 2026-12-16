@@ -34,14 +34,20 @@ spec:
             - --port
             - "8001"
             - --max-model-len
-            - "4096"
+            - {{ .Values.engine.maxModelLen | quote }}
             - --max-num-seqs
-            - "4"
+            - {{ .Values.engine.maxNumSeqs | quote }}
+            {{- if .Values.engine.revision }}
+            - --revision
+            - {{ .Values.engine.revision | quote }}
+            {{- end }}
+            {{- range .Values.engine.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
           ports: [{containerPort: 8001}]
           env: [{name: HF_HOME, value: /models}]
           resources:
-            requests: {cpu: "2", memory: 8Gi, nvidia.com/gpu: "1"}
-            limits: {cpu: "8", memory: 24Gi, nvidia.com/gpu: "1"}
+            {{- toYaml .Values.engine.resources | nindent 12 }}
           startupProbe:
             httpGet: {path: /health, port: 8001}
             periodSeconds: 10

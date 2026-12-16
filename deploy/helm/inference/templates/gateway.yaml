@@ -27,9 +27,12 @@ spec:
             - {name: MODEL_ID, value: {{ .Values.gateway.model | quote }}}
             - {name: MAX_INFLIGHT, value: {{ .Values.gateway.maxInflight | quote }}}
             - {name: REQUESTS_PER_MINUTE, value: {{ .Values.gateway.requestsPerMinute | quote }}}
+            - {name: REQUEST_TIMEOUT_SECONDS, value: {{ .Values.gateway.requestTimeoutSeconds | quote }}}
+            {{- range $name, $value := .Values.gateway.env }}
+            - {name: {{ $name }}, value: {{ $value | quote }}}
+            {{- end }}
           resources:
-            requests: {cpu: 100m, memory: 128Mi}
-            limits: {cpu: "1", memory: 512Mi}
+            {{- toYaml .Values.gateway.resources | nindent 12 }}
           readinessProbe:
             httpGet: {path: /readyz, port: 8000}
             timeoutSeconds: 6

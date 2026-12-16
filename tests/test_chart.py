@@ -3,10 +3,13 @@
 import re
 import shutil
 import subprocess
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
 import yaml
+
+from gateway.config import Settings
 
 CHART = Path(__file__).resolve().parents[1] / "deploy/helm/inference"
 pytestmark = pytest.mark.skipif(not shutil.which("helm"), reason="helm is not installed")
@@ -49,3 +52,27 @@ def test_the_engine_image_is_pinned_and_gets_the_model_first():
     assert re.fullmatch(r"vllm/vllm-openai:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", engine["image"])
     # The image runs `vllm serve`, which takes the model as its first argument.
     assert engine["args"][0] == "Qwen/Qwen2.5-7B-Instruct" and "--model" not in engine["args"]
+
+
+def env(objects, name="gateway"):
+    return {item["name"]: item.get("value") for item in container(objects, name)["env"]}
+
+
+def test_every_gateway_setting_can_be_set_and_is_one():
+    got = env(render("gateway.env.MAX_QUEUED=8", "gateway.requestTimeoutSeconds=30"))
+    assert (got["MAX_QUEUED"], got["REQUEST_TIMEOUT_SECONDS"]) == ("8", "30")
+    assert set(got) <= {item.metadata["env"] for item in fields(Settings)}
+
+
+def test_engine_limits_come_from_the_values():
+    args = container(
+        render(
+            "engine.maxModelLen=8192", "engine.maxNumSeqs=16", "engine.revision=abc", nvidia=True
+        ),
+        "engine",
+    )["args"]
+    assert flag(args, "--max-model-len") == "8192" and flag(args, "--max-num-seqs") == "16"
+    assert flag(args, "--revision") == "abc"
+    default = container(render(nvidia=True), "engine")
+    assert "--revision" not in default["args"]
+    assert default["resources"]["limits"]["nvidia.com/gpu"] == "1"
