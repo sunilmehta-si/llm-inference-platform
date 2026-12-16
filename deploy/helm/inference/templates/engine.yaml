@@ -22,6 +22,7 @@ spec:
       labels: {app: "{{ .Release.Name }}-engine"}
     spec:
       automountServiceAccountToken: false
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
       nodeSelector: {{ toJson .Values.engine.nodeSelector }}
       tolerations: {{ toJson .Values.engine.tolerations }}
       containers:
@@ -63,6 +64,9 @@ spec:
             failureThreshold: 180
           readinessProbe:
             httpGet: {path: /health, port: 8001}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: models, mountPath: /models}
             - {name: shm, mountPath: /dev/shm}
@@ -72,6 +76,26 @@ spec:
         - name: shm
           emptyDir: {medium: Memory, sizeLimit: 2Gi}
 ---
+{{- if .Values.engine.networkPolicy }}
+# Only this release's gateway may reach the engine, and whoever may scrape its metrics.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-engine
+spec:
+  podSelector:
+    matchLabels: {app: "{{ .Release.Name }}-engine"}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: "{{ .Release.Name }}-gateway"}
+        {{- with .Values.engine.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports: [{port: 8001}]
+---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:

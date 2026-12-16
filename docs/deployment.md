@@ -55,6 +55,8 @@ For an existing backend, omit `values-nvidia.yaml` and set `gateway.backendUrl` 
 
 - Gateway runs as a non-root user with a read-only root filesystem and one replica.
 - Model cache uses a PVC. GPU allocation requests `nvidia.com/gpu: 1`.
-- The engine is an internal ClusterIP service; add cluster-appropriate network isolation.
+- The engine is an internal ClusterIP service. A NetworkPolicy lets only the gateway in, where the cluster
+  enforces policies; `engine.apiKeySecret` also makes the engine ask for a key. Add your Prometheus to
+  `engine.metricsFrom` if it scrapes the engine.
 - Metrics, TLS ingress, secrets management, autoscaling, and NVIDIA monitoring need integration
   with your cluster's platform. None are implicitly provisioned by this chart.

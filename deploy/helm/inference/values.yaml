@@ -21,6 +21,10 @@ engine:
   model: Qwen/Qwen2.5-7B-Instruct
   # A Secret with VLLM_API_KEY: the engine then asks for it and the gateway sends it.
   apiKeySecret: ""
+  # Let only the gateway in, if the cluster's network enforces policies. Add Prometheus, if it scrapes
+  # the engine: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
+  networkPolicy: true
+  metricsFrom: []
   # A Secret with HF_TOKEN, for a model that needs one to download.
   huggingFaceSecret: ""
   # A commit of the model repository; empty follows its default branch.

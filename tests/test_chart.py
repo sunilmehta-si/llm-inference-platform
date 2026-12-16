@@ -113,3 +113,30 @@ def test_the_engine_and_the_gateway_share_the_engines_key():
         assert not {"VLLM_API_KEY", "BACKEND_API_KEY", "HF_TOKEN"} & set(
             env(render(nvidia=True), name)
         )
+
+
+def test_only_the_gateway_reaches_the_engine():
+    objects = render(nvidia=True)
+    policy = objects["NetworkPolicy", "engine"]["spec"]
+    labels = {
+        name: objects["Deployment", name]["spec"]["template"]["metadata"]["labels"]
+        for name in ("engine", "gateway")
+    }
+    assert policy["podSelector"]["matchLabels"] == labels["engine"]
+    (rule,) = policy["ingress"]
+    assert rule["from"] == [{"podSelector": {"matchLabels": labels["gateway"]}}]
+    assert rule["ports"] == [{"port": container(objects, "engine")["ports"][0]["containerPort"]}]
+    monitoring = "engine.metricsFrom[0].namespaceSelector.matchLabels.team=ops"
+    both = render(monitoring, nvidia=True)["NetworkPolicy", "engine"]["spec"]["ingress"][0]["from"]
+    assert both[1] == {"namespaceSelector": {"matchLabels": {"team": "ops"}}}
+    assert ("NetworkPolicy", "engine") not in render("engine.networkPolicy=false", nvidia=True)
+
+
+def test_both_pods_give_up_what_they_do_not_need():
+    objects = render(nvidia=True)
+    for name in ("engine", "gateway"):
+        assert pod(objects, name)["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+        assert pod(objects, name)["automountServiceAccountToken"] is False
+        context = container(objects, name)["securityContext"]
+        assert context["allowPrivilegeEscalation"] is False
+        assert context["capabilities"] == {"drop": ["ALL"]}

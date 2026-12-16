@@ -13,7 +13,7 @@ spec:
       automountServiceAccountToken: false
       # On a rollout: 5 s for the Service to stop sending here, then every request its full deadline.
       terminationGracePeriodSeconds: {{ add .Values.gateway.requestTimeoutSeconds 10 }}
-      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: gateway
           image: {{ .Values.gateway.image | quote }}
