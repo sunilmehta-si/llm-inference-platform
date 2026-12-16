@@ -34,8 +34,8 @@ Benchmarks exclude failed streams from successful latency percentiles and count 
 
 One deadline, `REQUEST_TIMEOUT_SECONDS`, runs from a request's arrival to its last byte: the wait for a
 slot, the engine's work, and the writes to the client. A client that stops reading therefore loses its
-slot, and the engine its request, at the deadline and not before. Uploads are outside it; a public
-deployment needs a body deadline at its ingress.
+slot, and the engine its request, at the deadline and not before. The upload comes first and has its own
+bound, `BODY_TIMEOUT_SECONDS`, which like the size limit holds before the key is checked.
 
 ## Telemetry and credentials
 

@@ -55,7 +55,7 @@ def test_a_broken_backend_is_a_502(status):
         (404, "model_not_found", lambda c: chat(c, {**PAYLOAD, "model": "other"})),
         (400, "max_tokens_too_high", lambda c: chat(c, {**PAYLOAD, "max_tokens": 513})),
         (422, "invalid_request", lambda c: chat(c, {**PAYLOAD, "messages": []})),
-        (413, "body_too_large", lambda c: c.post("/v1/chat/completions", content=b"x" * 65537)),
+        (413, "body_size", lambda c: c.post("/v1/chat/completions", content=b"x" * 65537)),
         (404, "not_found", lambda c: c.get("/v1/nothing")),
         (405, "method_not_allowed", lambda c: c.get("/v1/chat/completions")),
     ],

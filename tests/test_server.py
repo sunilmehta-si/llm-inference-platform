@@ -102,3 +102,16 @@ def test_a_client_that_stops_reading_loses_its_slot_at_the_deadline():
         until(lambda: engine.stats["running"] == 0)
         assert metric(client, 'llm_requests_total{outcome="cancelled"}') == 1
         connection.close()
+
+
+def test_a_body_that_never_finishes_is_cut_off_before_the_key_is_checked():
+    with running(body_timeout=0.2) as (client, _):
+        connection = socket.create_connection((client.base_url.host, client.base_url.port))
+        connection.settimeout(5)
+        head = b"POST /v1/chat/completions HTTP/1.1\r\nHost: g\r\nContent-Length: 1000\r\n\r\n"
+        connection.sendall(head + b"{")
+        answer = b""
+        while data := connection.recv(4096):  # ends only if the gateway closes the connection
+            answer += data
+        assert answer.startswith(b"HTTP/1.1 408") and b"body_timeout" in answer
+        assert metric(client, 'llm_rejected_total{reason="body_timeout"}') == 1

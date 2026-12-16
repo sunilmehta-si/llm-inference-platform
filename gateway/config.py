@@ -26,6 +26,7 @@ class Settings:
     tokens_per_minute: int = env("TOKENS_PER_MINUTE", 0)
     request_timeout: float = env("REQUEST_TIMEOUT_SECONDS", 120)
     max_body_bytes: int = env("MAX_BODY_BYTES", 65536)
+    body_timeout: float = env("BODY_TIMEOUT_SECONDS", 10)
     max_output_tokens: int = env("MAX_OUTPUT_TOKENS", 512)
 
     def __post_init__(self):

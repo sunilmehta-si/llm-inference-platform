@@ -86,28 +86,40 @@ class ChatRequest(BaseModel):
 
 
 class BodyLimit:
-    """Enforce body size for both Content-Length and chunked requests."""
+    """Take in a POST body of a bounded size in a bounded time, chunked or not.
 
-    def __init__(self, app, limit, on_reject):
-        self.app, self.limit, self.on_reject = app, limit, on_reject
+    This comes before the key is checked, so both bounds hold for anyone who can connect.
+    """
+
+    def __init__(self, app, limit, seconds, rejected):
+        self.app, self.limit, self.seconds, self.rejected = app, limit, seconds, rejected
+
+    async def refuse(self, status, code, message, scope, receive, send):
+        self.rejected.labels(code).inc()
+        content = error_body(status, code, message)
+        # The rest of the body is not going to be read, so the connection cannot be used again.
+        response = JSONResponse(content, status, headers={"Connection": "close"})
+        await response(scope, receive, send)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST":
             return await self.app(scope, receive, send)
         body = bytearray()
-        while True:
-            event = await receive()
-            if event["type"] == "http.disconnect":
-                return
-            body.extend(event.get("body", b""))
-            if len(body) > self.limit:
-                self.on_reject()
-                response = JSONResponse(
-                    error_body(413, "body_too_large", f"The body is over {self.limit} bytes"), 413
-                )
-                return await response(scope, receive, send)
-            if not event.get("more_body", False):
-                break
+        try:
+            async with asyncio.timeout(self.seconds):
+                while True:
+                    event = await receive()
+                    if event["type"] == "http.disconnect":
+                        return
+                    body.extend(event.get("body", b""))
+                    if len(body) > self.limit:
+                        text = f"The body is over {self.limit} bytes"
+                        return await self.refuse(413, "body_size", text, scope, receive, send)
+                    if not event.get("more_body", False):
+                        break
+        except TimeoutError:
+            text = f"The body did not arrive within {self.seconds:g} seconds"
+            return await self.refuse(408, "body_timeout", text, scope, receive, send)
         delivered = False
 
         async def replay():
@@ -208,7 +220,10 @@ def create_app(settings: Settings | None = None, transport=None):
         exception_handlers=HANDLERS,
     )
     app.add_middleware(
-        BodyLimit, limit=settings.max_body_bytes, on_reject=rejected.labels("body_size").inc
+        BodyLimit,
+        limit=settings.max_body_bytes,
+        seconds=settings.body_timeout,
+        rejected=rejected,
     )
 
     app.add_middleware(RequestId)  # added last, so it is outermost and names refusals too
