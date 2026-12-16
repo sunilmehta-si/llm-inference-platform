@@ -40,5 +40,13 @@ Important interpretation:
 - Compare concurrency runs on the same engine/model/configuration; do not imply cross-hardware equivalence.
 - Rates exceeding `REQUESTS_PER_MINUTE` or `MAX_INFLIGHT` test gateway rejection as well as inference.
 
+To compare two reports, before and after a change:
+
+```bash
+.venv/bin/python -m scripts.compare benchmarks/before.json benchmarks/after.json
+```
+
+It refuses reports of another model, engine, machine or workload unless `--across` names what differs.
+
 For larger studies, vary prompt lengths, output lengths, arrival patterns, cache state, and run
 multiple repetitions. Save each configuration and all raw observations before drawing conclusions.
