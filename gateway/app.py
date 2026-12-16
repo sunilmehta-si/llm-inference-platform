@@ -159,6 +159,21 @@ class RequestId:
         await self.app(scope, receive, named)
 
 
+class Fresh:
+    """The answer of an async function, asked again only when it is older than `seconds`."""
+
+    def __init__(self, ask, seconds: float, clock=time.monotonic):
+        self.ask, self.seconds, self.clock = ask, seconds, clock
+        self.lock, self.value, self.asked = asyncio.Lock(), None, None
+
+    async def get(self, *args):
+        async with self.lock:  # those who come while it is being asked share its answer
+            if self.asked is None or self.clock() - self.asked >= self.seconds:
+                self.value = await self.ask(*args)
+                self.asked = self.clock()
+            return self.value
+
+
 class ClientGone(Exception):
     """The client closed its connection before there was anything to send it."""
 
@@ -284,17 +299,26 @@ def create_app(settings: Settings | None = None, transport=None):
     async def health():
         return {"status": "ok"}
 
+    async def look_at_model(client: httpx.AsyncClient) -> str:
+        try:
+            response = await client.get("/v1/models", timeout=5)
+            response.raise_for_status()
+            served = as_list(as_dict(response.json()).get("data"))
+        except (httpx.HTTPError, ValueError):
+            return "backend_unavailable"
+        known = any(as_dict(model).get("id") == settings.model for model in served)
+        return "ready" if known else "model_unavailable"
+
+    readiness = Fresh(look_at_model, seconds=2)
+
     @app.get("/readyz")
     async def ready(request: Request):
-        try:
-            response = await request.app.state.client.get("/v1/models", timeout=5)
-            response.raise_for_status()
-            models = response.json().get("data", [])
-            if not any(model.get("id") == settings.model for model in models):
-                return JSONResponse({"status": "model_unavailable"}, status_code=503)
-            return {"status": "ready", "model": settings.model}
-        except (httpx.HTTPError, ValueError):
-            return JSONResponse({"status": "backend_unavailable"}, status_code=503)
+        """Anyone may ask, so however often it is asked the engine hears it once in two seconds."""
+        status = await readiness.get(request.app.state.client)
+        telemetry.model_ready.set(status == "ready")
+        if status != "ready":
+            return JSONResponse({"status": status}, status_code=503)
+        return {"status": status, "model": settings.model}
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics():

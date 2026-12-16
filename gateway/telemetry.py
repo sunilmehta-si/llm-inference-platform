@@ -66,6 +66,12 @@ class Telemetry:
             (0.01, 0.1, 0.5, 1, 2, 5, 10, 30, 60),
         )
 
+        self.model_ready = Gauge(
+            "llm_model_ready",
+            "1 if the last /readyz found the model served, 0 if not",
+            registry=registry,
+        )
+
     def watch(self, admission):
         """Export the admission state itself, so the gauges cannot drift from it."""
         for name, text, value in (
