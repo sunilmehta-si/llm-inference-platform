@@ -47,3 +47,16 @@ def test_events_split_anywhere_reach_the_client_unchanged():
     with serve(lambda r: sse(*(body[i : i + 1] for i in range(len(body))))) as c:
         assert chat(c, asked).content == body
         assert metric(c, "llm_completion_tokens_total") == 2
+
+
+@pytest.mark.parametrize("ending", [b"data: [DONE]", b"data: [DONE]\n", b"data: [DONE]\r\n\r\n"])
+def test_a_last_event_without_its_blank_line_still_completes_the_stream(ending):
+    with serve(lambda r: sse(HELLO, ending)) as c:
+        assert events(chat(c, STREAM).text.replace("\r", ""))[-1] == "[DONE]"
+        assert metric(c, 'llm_requests_total{outcome="success"}') == 1
+
+
+def test_a_cut_off_json_tail_is_a_failed_stream():
+    with serve(lambda r: sse(HELLO, b'data: {"choices":[{"del')) as c:
+        assert "Backend stream failed" in chat(c, STREAM).text
+        assert metric(c, 'llm_requests_total{outcome="error"}') == 1

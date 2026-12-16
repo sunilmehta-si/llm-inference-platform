@@ -49,6 +49,10 @@ class StreamMonitor:
             raise ValueError("Upstream SSE event exceeded limit")
         return b"".join(out)
 
+    def finish(self) -> bytes:
+        """The stream has ended: the last event, if the backend left out the blank line after it."""
+        return self.feed(b"\n\n") if self.buffer or self.event else b""
+
     def read(self, data: bytes):
         if data == b"[DONE]":
             self.done = True

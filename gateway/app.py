@@ -245,6 +245,8 @@ def create_app(settings: Settings | None = None, transport=None):
                                 observed_ttft = True
                             if whole:
                                 yield whole
+                    if last := monitor.finish():
+                        yield last
                     if not monitor.done or monitor.failed:
                         raise ValueError("Incomplete or failed backend stream")
                     stream_outcome = "success"
