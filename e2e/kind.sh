@@ -14,6 +14,10 @@ client() { k exec client -- python /client.py "$@"; }
 ok() { echo "ok   $*"; }
 fail() { echo "FAIL $*"; exit 1; }
 expect() { [ "$2" = "$3" ] && ok "$1: $3" || fail "$1: expected $2, got $3"; }
+# Made up for this cluster; the gateway refuses keys under 24 characters.
+shop=sk-e2e-shop-000000000000
+shop_new=sk-e2e-shop-111111111111
+search=sk-e2e-search-0000000000
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -24,7 +28,7 @@ docker build -t stub-engine:e2e -f e2e/stub.Dockerfile \
 kind load docker-image --name "$KIND_CLUSTER" llm-inference-platform:e2e stub-engine:e2e
 
 kubectl --context "$ctx" create namespace "$ns"
-printf 'shop:sk-e2e-shop\nsearch:sk-e2e-search\n' > "$work/api-keys"
+printf 'shop:%s\nsearch:%s\n' "$shop" "$search" > "$work/api-keys"
 k create secret generic clients --from-file=api-keys="$work/api-keys"
 k create secret generic engine --from-literal=VLLM_API_KEY=sk-e2e-engine
 k run client --image=stub-engine:e2e --command -- sleep infinity
@@ -32,7 +36,7 @@ helm install inference deploy/helm/inference --kube-context "$ctx" -n "$ns" -f e
 k wait --for=condition=Ready pod/client --timeout=60s
 for name in engine gateway; do k rollout status "deploy/inference-$name" --timeout=180s; done
 
-expect "a client with its key" 200 "$(client ask sk-e2e-shop)"
+expect "a client with its key" 200 "$(client ask "$shop")"
 expect "an unknown key" 401 "$(client ask sk-wrong)"
 expect "the gateway reaches the engine" 200 "$(client reach http://inference-gateway:8000/readyz)"
 expect "another pod does not" unreachable "$(client reach http://inference-engine:8001/health)"
@@ -41,7 +45,7 @@ k logs deploy/inference-gateway | grep -q '"client": "shop", "mode": "json", "ou
 ok "the request is in the gateway's log"
 
 # An answer of about 54 s, longer than the 30 s Kubernetes gives a pod by default, while the gateway is replaced.
-client stream sk-e2e-search 180 > "$work/stream" & reader=$!
+client stream "$search" 180 > "$work/stream" & reader=$!
 for _ in $(seq 100); do grep -q started "$work/stream" && break; sleep 0.2; done
 grep -q started "$work/stream" || fail "the stream did not start"
 k rollout restart deploy/inference-gateway
@@ -58,9 +62,9 @@ restarts() {
 }
 for _ in $(seq 50); do [ "$(pods)" -eq 1 ] && break; sleep 0.5; done  # the old pod, now without a stream
 before=$(restarts)
-printf 'shop:sk-e2e-new\nsearch:sk-e2e-search\n' > "$work/api-keys"
+printf 'shop:%s\nsearch:%s\n' "$shop_new" "$search" > "$work/api-keys"
 k create secret generic clients --from-file=api-keys="$work/api-keys" --dry-run=client -o yaml | k apply -f -
-for _ in $(seq 60); do [ "$(client ask sk-e2e-new)" = 200 ] && break; sleep 2; done
-expect "the new key" 200 "$(client ask sk-e2e-new)"
-expect "the old key" 401 "$(client ask sk-e2e-shop)"
+for _ in $(seq 60); do [ "$(client ask "$shop_new")" = 200 ] && break; sleep 2; done
+expect "the new key" 200 "$(client ask "$shop_new")"
+expect "the old key" 401 "$(client ask "$shop")"
 expect "the same pod, not restarted" "$before" "$(restarts)"
