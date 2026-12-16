@@ -140,3 +140,19 @@ def test_both_pods_give_up_what_they_do_not_need():
         context = container(objects, name)["securityContext"]
         assert context["allowPrivilegeEscalation"] is False
         assert context["capabilities"] == {"drop": ["ALL"]}
+
+
+def test_a_dead_engine_is_restarted_and_a_loading_one_is_not():
+    engine = container(render(nvidia=True), "engine")
+    live, start = engine["livenessProbe"], engine["startupProbe"]
+    assert live["httpGet"]["path"] == "/health"
+    assert live["periodSeconds"] * live["failureThreshold"] >= 60
+    assert start["periodSeconds"] * start["failureThreshold"] >= 1800  # liveness waits for this
+
+
+def test_the_downloaded_weights_outlive_the_release():
+    claim = render(nvidia=True)["PersistentVolumeClaim", "models"]
+    assert claim["metadata"]["annotations"] == {"helm.sh/resource-policy": "keep"}
+    assert "storageClassName" not in claim["spec"]
+    fast = render("engine.storageClass=fast", nvidia=True)["PersistentVolumeClaim", "models"]
+    assert fast["spec"]["storageClassName"] == "fast"

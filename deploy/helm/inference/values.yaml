@@ -37,5 +37,7 @@ engine:
     requests: {cpu: "2", memory: 8Gi, nvidia.com/gpu: "1"}
     limits: {cpu: "8", memory: 24Gi, nvidia.com/gpu: "1"}
   storageSize: 30Gi
+  # Empty uses the cluster's default class.
+  storageClass: ""
   nodeSelector: {}
   tolerations: []

@@ -3,8 +3,13 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ .Release.Name }}-models
+  # The weights took a long download; helm uninstall leaves them, kubectl delete pvc removes them.
+  annotations: {helm.sh/resource-policy: keep}
 spec:
   accessModes: [ReadWriteOnce]
+  {{- with .Values.engine.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
   resources:
     requests: {storage: {{ .Values.engine.storageSize }}}
 ---
@@ -64,6 +69,14 @@ spec:
             failureThreshold: 180
           readinessProbe:
             httpGet: {path: /health, port: 8001}
+            timeoutSeconds: 5
+          # vLLM's /health is a 503 once its engine process is dead, and only a restart helps. It is slow
+          # to answer under load, so it takes a minute of failures.
+          livenessProbe:
+            httpGet: {path: /health, port: 8001}
+            timeoutSeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
