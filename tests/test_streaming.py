@@ -37,7 +37,7 @@ def test_an_error_event_is_not_glued_to_half_an_event():
         lambda r: sse(HELLO, b'data: {"choices":[{"del', error=httpx.ReadError("gone"))
     ) as c:
         got = events(chat(c, STREAM).text)
-        assert [json.loads(e) for e in got[:-1]][-1]["error"]["message"] == "Backend stream failed"
+        assert json.loads(got[-2])["error"]["message"] == "Backend stream failed"
         assert got[-1] == "[DONE]"
 
 

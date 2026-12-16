@@ -8,19 +8,26 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, ConfigDict, Field
 
 from gateway.config import Settings
+from gateway.errors import HANDLERS, ApiError
+from gateway.errors import body as error_body
 from gateway.protocol import StreamMonitor, as_dict, as_list, reported
 
 logger = logging.getLogger("gateway")
 
 # The backend's answers that are about the request or the moment, not about a fault. Its 401 and 403
 # are not here: the client's key was accepted, so they mean the gateway is set up wrong.
+STREAM_FAILED = (
+    b"data: "
+    + json.dumps(error_body(502, "model_server_error", "Backend stream failed")).encode()
+    + b"\n\n"
+)
 REFUSED = {400, 404, 413, 422}
 BUSY = {429, 503}
 
@@ -62,7 +69,9 @@ class BodyLimit:
                 return
             body.extend(event.get("body", b""))
             if len(body) > self.limit:
-                response = JSONResponse({"error": "request_body_too_large"}, status_code=413)
+                response = JSONResponse(
+                    error_body(413, "body_too_large", f"The body is over {self.limit} bytes"), 413
+                )
                 return await response(scope, receive, send)
             if not event.get("more_body", False):
                 break
@@ -115,7 +124,12 @@ def create_app(settings: Settings | None = None, transport=None):
             app.state.client = client
             yield
 
-    app = FastAPI(title="LLM Inference Platform", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(
+        title="LLM Inference Platform",
+        version="0.2.0",
+        lifespan=lifespan,
+        exception_handlers=HANDLERS,
+    )
     app.add_middleware(BodyLimit, limit=settings.max_body_bytes)
     app.state.settings = settings
     static = Path(__file__).parent / "static"
@@ -151,7 +165,9 @@ def create_app(settings: Settings | None = None, transport=None):
             )
         ):
             rejected.labels("auth").inc()
-            raise HTTPException(401, "Invalid bearer token", headers={"WWW-Authenticate": "Bearer"})
+            raise ApiError(
+                401, "invalid_api_key", "Invalid bearer token", {"WWW-Authenticate": "Bearer"}
+            )
 
     async def admit():
         nonlocal active, bucket_tokens, bucket_updated
@@ -164,11 +180,13 @@ def create_app(settings: Settings | None = None, transport=None):
             bucket_updated = now
             if active >= settings.max_inflight:
                 rejected.labels("capacity").inc()
-                raise HTTPException(429, "Inference capacity reached", headers={"Retry-After": "1"})
+                raise ApiError(429, "capacity", "Inference capacity reached", {"Retry-After": "1"})
             if bucket_tokens < 1:
                 rejected.labels("rate").inc()
                 retry = math.ceil((1 - bucket_tokens) * 60 / settings.requests_per_minute)
-                raise HTTPException(429, "Rate limit reached", headers={"Retry-After": str(retry)})
+                raise ApiError(
+                    429, "rate_limited", "Rate limit reached", {"Retry-After": str(retry)}
+                )
             bucket_tokens -= 1
             active += 1
             inflight.inc()
@@ -206,11 +224,13 @@ def create_app(settings: Settings | None = None, transport=None):
     @app.post("/v1/chat/completions", dependencies=[Depends(authorize)])
     async def chat(body: ChatRequest, request: Request):
         if body.model != settings.model:
-            raise HTTPException(400, "Model is not configured")
+            raise ApiError(404, "model_not_found", "Model is not configured")
         if body.max_tokens > settings.max_output_tokens:
-            raise HTTPException(400, "Output token limit exceeded")
+            raise ApiError(
+                400, "max_tokens_too_high", f"max_tokens is over {settings.max_output_tokens}"
+            )
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
-            raise HTTPException(400, "Unsupported stream option")
+            raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
         await admit()
         start = time.monotonic()
         upstream = None
@@ -229,16 +249,18 @@ def create_app(settings: Settings | None = None, transport=None):
                 )
                 if upstream.status_code in REFUSED:
                     outcome = "refused"
-                    raise HTTPException(
+                    raise ApiError(
                         400,
+                        "refused_by_model_server",
                         "The model server refused the request; the usual reason is a prompt and "
                         "max_tokens that do not fit the model's context",
                     )
                 if upstream.status_code in BUSY:
-                    raise HTTPException(
+                    raise ApiError(
                         503,
+                        "model_server_busy",
                         "The model server is busy",
-                        headers={"Retry-After": retry_after(upstream)},
+                        {"Retry-After": retry_after(upstream)},
                     )
                 upstream.raise_for_status()
                 if not body.stream:
@@ -275,7 +297,7 @@ def create_app(settings: Settings | None = None, transport=None):
                     tokens.inc(monitor.completion_tokens)
                 except (httpx.HTTPError, TimeoutError, ValueError):
                     stream_outcome = "error"
-                    yield b'data: {"error":{"message":"Backend stream failed"}}\n\n'
+                    yield STREAM_FAILED
                     yield b"data: [DONE]\n\n"
                 finally:
                     await upstream.aclose()
@@ -294,9 +316,9 @@ def create_app(settings: Settings | None = None, transport=None):
                 },
             )
         except (TimeoutError, httpx.TimeoutException):
-            raise HTTPException(504, "Backend request timed out") from None
+            raise ApiError(504, "model_server_timeout", "Backend request timed out") from None
         except (httpx.HTTPError, ValueError):
-            raise HTTPException(502, "Backend request failed") from None
+            raise ApiError(502, "model_server_error", "Backend request failed") from None
         except asyncio.CancelledError:
             outcome = "cancelled"
             raise

@@ -62,7 +62,7 @@ def test_auth_and_allowlisted_model(client):
         client.post(
             "/v1/chat/completions", json={**PAYLOAD, "model": "other"}, headers=HEADERS
         ).status_code
-        == 400
+        == 404
     )
     assert client.get("/v1/models", headers=HEADERS).json()["data"][0]["id"] == MODEL
 
