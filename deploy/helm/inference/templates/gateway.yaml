@@ -33,6 +33,10 @@ spec:
             {{- end }}
             - name: BACKEND_URL
               value: {{ default (printf "http://%s-engine:8001" .Release.Name) .Values.gateway.backendUrl | quote }}
+            {{- if .Values.engine.apiKeySecret }}
+            - name: BACKEND_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.engine.apiKeySecret }}, key: VLLM_API_KEY}}
+            {{- end }}
             - {name: MODEL_ID, value: {{ .Values.gateway.model | quote }}}
             - {name: MAX_INFLIGHT, value: {{ .Values.gateway.maxInflight | quote }}}
             - {name: REQUESTS_PER_MINUTE, value: {{ .Values.gateway.requestsPerMinute | quote }}}

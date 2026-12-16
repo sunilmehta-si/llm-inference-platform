@@ -96,3 +96,20 @@ def test_one_key_or_a_file_of_keys():
     assert pod(objects, "gateway")["volumes"][0]["secret"]["secretName"] == "clients"
     refused = helm()
     assert refused.returncode and "gateway.existingSecret" in refused.stderr
+
+
+def secret_of(objects, name, variable):
+    (item,) = [e for e in container(objects, name)["env"] if e["name"] == variable]
+    return item["valueFrom"]["secretKeyRef"]
+
+
+def test_the_engine_and_the_gateway_share_the_engines_key():
+    objects = render("engine.apiKeySecret=engine", "engine.huggingFaceSecret=hf", nvidia=True)
+    expected = {"name": "engine", "key": "VLLM_API_KEY"}
+    assert secret_of(objects, "engine", "VLLM_API_KEY") == expected
+    assert secret_of(objects, "gateway", "BACKEND_API_KEY") == expected
+    assert secret_of(objects, "engine", "HF_TOKEN") == {"name": "hf", "key": "HF_TOKEN"}
+    for name in ("engine", "gateway"):
+        assert not {"VLLM_API_KEY", "BACKEND_API_KEY", "HF_TOKEN"} & set(
+            env(render(nvidia=True), name)
+        )

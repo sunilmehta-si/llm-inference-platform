@@ -19,6 +19,10 @@ engine:
   enabled: false
   image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
   model: Qwen/Qwen2.5-7B-Instruct
+  # A Secret with VLLM_API_KEY: the engine then asks for it and the gateway sends it.
+  apiKeySecret: ""
+  # A Secret with HF_TOKEN, for a model that needs one to download.
+  huggingFaceSecret: ""
   # A commit of the model repository; empty follows its default branch.
   revision: ""
   # The context in tokens, and how many requests run at once; gateway.maxInflight should not be lower.
