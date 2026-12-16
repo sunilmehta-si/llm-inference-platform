@@ -170,7 +170,9 @@ def create_app(settings: Settings | None = None, transport=None):
         settings.api_keys_file,
         on_reload=lambda outcome: reloads.labels(outcome).inc(),
     )
-    admission = Admission(settings.max_inflight, settings.requests_per_minute)
+    admission = Admission(
+        settings.max_inflight, settings.requests_per_minute, settings.max_inflight_per_key
+    )
     inflight.set_function(lambda: admission.active)
 
     @asynccontextmanager
@@ -232,9 +234,9 @@ def create_app(settings: Settings | None = None, transport=None):
             )
         return client
 
-    def admit():
+    def admit(client: str):
         try:
-            admission.enter()
+            admission.enter(client)
         except Rejected as refused:
             rejected.labels(refused.reason).inc()
             code = {"rate": "rate_limited"}.get(refused.reason, refused.reason)
@@ -265,8 +267,8 @@ def create_app(settings: Settings | None = None, transport=None):
     async def models():
         return {"object": "list", "data": [{"id": settings.model, "object": "model"}]}
 
-    @app.post("/v1/chat/completions", dependencies=[Depends(authorize)])
-    async def chat(body: ChatRequest, request: Request):
+    @app.post("/v1/chat/completions")
+    async def chat(body: ChatRequest, request: Request, key: str = Depends(authorize)):
         if body.model != settings.model:
             rejected.labels("model").inc()
             raise ApiError(404, "model_not_found", "Model is not configured")
@@ -279,7 +281,7 @@ def create_app(settings: Settings | None = None, transport=None):
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
             rejected.labels("invalid").inc()
             raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
-        admit()
+        admit(key)
         start = time.monotonic()
         upstream = None
         owns_slot = True
@@ -347,7 +349,7 @@ def create_app(settings: Settings | None = None, transport=None):
                     yield b"data: [DONE]\n\n"
                 finally:
                     await upstream.aclose()
-                    admission.leave()
+                    admission.leave(key)
                     requests.labels(stream_outcome).inc()
                     latency.labels("stream").observe(time.monotonic() - start)
                     logger.info("inference mode=stream outcome=%s", stream_outcome)
@@ -375,7 +377,7 @@ def create_app(settings: Settings | None = None, transport=None):
             if owns_slot:
                 if upstream is not None:
                     await upstream.aclose()
-                admission.leave()
+                admission.leave(key)
                 requests.labels(outcome).inc()
                 latency.labels(mode).observe(time.monotonic() - start)
                 logger.info("inference mode=%s outcome=%s", mode, outcome)

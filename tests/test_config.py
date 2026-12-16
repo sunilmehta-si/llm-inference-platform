@@ -1,5 +1,9 @@
 """Settings refuse what would fail later, and say which variable is wrong."""
 
+import re
+from dataclasses import fields
+from pathlib import Path
+
 import pytest
 from support import KEY, settings
 
@@ -52,3 +56,16 @@ def test_every_variable_reaches_its_setting(monkeypatch):
         max_body_bytes=5,
         max_output_tokens=6,
     )
+
+
+def test_only_a_limit_that_can_be_off_may_be_zero(monkeypatch):
+    assert from_env(monkeypatch, MAX_INFLIGHT_PER_KEY="0").max_inflight_per_key == 0
+    with pytest.raises(ValueError, match="MAX_INFLIGHT_PER_KEY"):
+        from_env(monkeypatch, MAX_INFLIGHT_PER_KEY="-1")
+
+
+def test_the_example_file_sets_only_variables_the_gateway_reads():
+    read = {item.metadata["env"] for item in fields(Settings)}
+    lines = (Path(__file__).resolve().parents[1] / ".env.example").read_text().splitlines()
+    names = {line.lstrip("# ").split("=")[0] for line in lines if re.match(r"(# )?[A-Z_]+=", line)}
+    assert names and names <= read, names - read

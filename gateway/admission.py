@@ -6,6 +6,7 @@ back from a `finally` that is itself being cancelled.
 
 import math
 import time
+from collections import Counter
 
 
 class Rejected(Exception):
@@ -32,19 +33,29 @@ class Bucket:
 
 
 class Admission:
-    def __init__(self, max_inflight: int, per_minute: float, clock=time.monotonic):
-        self.max_inflight = max_inflight
-        self.requests = Bucket(per_minute, clock)
-        self.active = 0
+    """One pool of slots for the model server; a rate, and a share of the pool, for each client."""
 
-    def enter(self):
-        """Take a slot, or raise Rejected."""
+    def __init__(self, max_inflight, per_minute, per_client=None, clock=time.monotonic):
+        self.max_inflight, self.per_minute, self.clock = max_inflight, per_minute, clock
+        self.per_client = per_client or max_inflight
+        self.requests: dict[str, Bucket] = {}
+        self.running: Counter[str] = Counter()
+
+    @property
+    def active(self) -> int:
+        return self.running.total()
+
+    def enter(self, client: str = "default"):
+        """Take a slot for the client, or raise Rejected."""
         if self.active >= self.max_inflight:
             raise Rejected("capacity", "Inference capacity reached", 1)
-        if self.requests.refill() < 1:
-            raise Rejected("rate", "Rate limit reached", self.requests.seconds_until(1))
-        self.requests.level -= 1
-        self.active += 1
+        if self.running[client] >= self.per_client:
+            raise Rejected("client_capacity", f"You have {self.per_client} requests running", 1)
+        requests = self.requests.setdefault(client, Bucket(self.per_minute, self.clock))
+        if requests.refill() < 1:
+            raise Rejected("rate", "Rate limit reached", requests.seconds_until(1))
+        requests.level -= 1
+        self.running[client] += 1
 
-    def leave(self):
-        self.active -= 1
+    def leave(self, client: str = "default"):
+        self.running[client] -= 1

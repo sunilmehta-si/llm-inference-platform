@@ -5,7 +5,10 @@ from urllib.parse import urlparse
 
 
 def env(name: str, default=None):
-    """A setting read from the environment variable `name`; its type comes from the annotation."""
+    """A setting read from the environment variable `name`; its type comes from the annotation.
+
+    A number must be positive, unless its default is 0, which then means no such limit.
+    """
     return field(default=default, metadata={"env": name})
 
 
@@ -16,6 +19,7 @@ class Settings:
     backend_url: str = env("BACKEND_URL", "http://127.0.0.1:8001")
     model: str = env("MODEL_ID", "mlx-community/Qwen2.5-7B-Instruct-4bit")
     max_inflight: int = env("MAX_INFLIGHT", 4)
+    max_inflight_per_key: int = env("MAX_INFLIGHT_PER_KEY", 0)
     requests_per_minute: int = env("REQUESTS_PER_MINUTE", 60)
     request_timeout: float = env("REQUEST_TIMEOUT_SECONDS", 120)
     max_body_bytes: int = env("MAX_BODY_BYTES", 65536)
@@ -35,7 +39,9 @@ class Settings:
             raise ValueError("MODEL_ID must name the model the backend serves")
         for item in fields(self):
             value = getattr(self, item.name)
-            if item.type in (int, float) and not (math.isfinite(value) and value > 0):
+            if item.type not in (int, float) or (value == 0 and item.default == 0):
+                continue
+            if not (math.isfinite(value) and value > 0):
                 raise ValueError(f"{item.metadata['env']} must be a positive number, got {value}")
 
     @classmethod

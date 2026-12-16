@@ -1,6 +1,7 @@
 """Who may start a request now, and when a refused one may come back."""
 
 import pytest
+from support import HEADERS, chat, serve
 
 from gateway.admission import Admission, Rejected
 
@@ -52,3 +53,31 @@ def test_a_request_refused_for_capacity_costs_no_rate():
         assert refusal(admission)[0] == "capacity"
     admission.leave()
     admission.enter()
+
+
+def test_one_client_at_its_rate_does_not_slow_another():
+    admission = Admission(max_inflight=100, per_minute=2, clock=Clock())
+    admission.enter("shop")
+    admission.enter("shop")
+    assert refusal(admission, "shop")[0] == "rate"
+    admission.enter("search")
+
+
+def test_one_client_cannot_take_every_slot():
+    admission = Admission(max_inflight=3, per_minute=600, per_client=2, clock=Clock())
+    admission.enter("shop")
+    admission.enter("shop")
+    assert refusal(admission, "shop")[0] == "client_capacity"
+    admission.enter("search")
+    assert refusal(admission, "search")[0] == "capacity"
+    admission.leave("shop")
+    admission.enter("shop")
+    assert admission.active == 3
+
+
+def test_the_share_is_enforced_over_http(tmp_path):
+    path = tmp_path / "keys"
+    path.write_text("shop:" + "a" * 24)
+    with serve(api_keys_file=str(path), requests_per_minute=1) as c:
+        shop = {"Authorization": "Bearer " + "a" * 24}
+        assert [chat(c, headers=h).status_code for h in (shop, shop, HEADERS)] == [200, 429, 200]
