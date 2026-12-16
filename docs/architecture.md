@@ -40,15 +40,19 @@ bound, `BODY_TIMEOUT_SECONDS`, which like the size limit holds before the key is
 
 ## Telemetry and credentials
 
-Prometheus labels contain only bounded outcome/mode/rejection categories. No user identifiers,
-prompts, keys, or model-generated text enter metrics. Health and metrics endpoints are unauthenticated
-for local monitoring. Keep them within the local/internal network. The engine itself is loopback-only
-on the Mac and an internal service in Kubernetes.
+Prometheus labels hold only values from short fixed lists: outcome, mode, reason. The log has one JSON line
+per request with its id, the client's name from the keys file, outcome, times and token counts. Neither
+holds prompts, answers, keys, or the `user` field of a request; a test looks for them at every log level.
+
+Health, readiness and metrics need no key, for probes and Prometheus; keep them within the internal network.
+However often `/readyz` is asked, the engine hears it once in two seconds. The engine itself is loopback-only
+on the Mac; in Kubernetes it is an internal service that a network policy opens to the gateway alone, and
+that can ask for a key of its own.
 
 ## Extensions requiring new validation
 
 - Shared admission/rate state for multiple gateway replicas.
-- Model-specific token budgets and authenticated model selection.
+- More than one model behind one gateway, with budgets for each.
 - Quantization comparisons with identical prompts, context, and generation settings.
 - NVIDIA GPU runtime validation, DCGM monitoring, and cloud-specific node provisioning.
 - Production ingress, TLS, access control for metrics, and distributed tracing.
