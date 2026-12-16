@@ -1,5 +1,5 @@
 # Validated gateway/test environment, Python 3.13
-PyYAML==6.0.3
+PyYAML==6.0.4
 Pygments==2.21.0
 annotated-doc==0.0.7
 annotated-types==0.8.0
