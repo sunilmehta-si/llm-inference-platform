@@ -1,7 +1,7 @@
 """Who may start a request now, and when a refused one may come back."""
 
 import pytest
-from support import HEADERS, chat, serve
+from support import HEADERS, PAYLOAD, STREAM, chat, metric, serve
 
 from gateway.admission import Admission, Rejected
 
@@ -81,3 +81,26 @@ def test_the_share_is_enforced_over_http(tmp_path):
     with serve(api_keys_file=str(path), requests_per_minute=1) as c:
         shop = {"Authorization": "Bearer " + "a" * 24}
         assert [chat(c, headers=h).status_code for h in (shop, shop, HEADERS)] == [200, 429, 200]
+
+
+def test_a_token_budget_is_charged_afterwards_and_waited_out():
+    clock = Clock()
+    admission = Admission(max_inflight=100, per_minute=600, tokens=60, clock=clock)
+    admission.enter("shop")
+    admission.spend("shop", 90)  # 30 over: allowed, then owed
+    assert refusal(admission, "shop") == ("tokens", 31)
+    admission.enter("search")
+    clock.now += 30
+    assert refusal(admission, "shop") == ("tokens", 1)
+    clock.now += 1
+    admission.enter("shop")
+
+
+def test_tokens_are_charged_for_both_kinds_of_answer():
+    for body in (PAYLOAD, STREAM):
+        with serve(tokens_per_minute=8) as c:  # the backend reports 7 + 2
+            assert chat(c, body).status_code == 200
+            refused = chat(c, body)
+            assert (refused.status_code, refused.json()["error"]["code"]) == (429, "token_budget")
+            assert metric(c, "llm_prompt_tokens_total") == 7
+            assert metric(c, "llm_completion_tokens_total") == 2

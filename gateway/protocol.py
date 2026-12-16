@@ -33,6 +33,7 @@ class StreamMonitor:
         self.has_content = False
         self.done = False
         self.failed = False
+        self.prompt_tokens = 0
         self.completion_tokens = 0
 
     def feed(self, chunk: bytes) -> bytes:
@@ -70,6 +71,7 @@ class StreamMonitor:
             self.failed = True
         if not self.keep_usage and message.get("usage") and not message.get("choices"):
             self.drop = True
+        self.prompt_tokens = reported(message, "prompt_tokens") or self.prompt_tokens
         self.completion_tokens = reported(message, "completion_tokens") or self.completion_tokens
         for choice in as_list(message.get("choices")):
             delta = as_dict(as_dict(choice).get("delta"))

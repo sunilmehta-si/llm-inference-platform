@@ -21,6 +21,7 @@ class Settings:
     max_inflight: int = env("MAX_INFLIGHT", 4)
     max_inflight_per_key: int = env("MAX_INFLIGHT_PER_KEY", 0)
     requests_per_minute: int = env("REQUESTS_PER_MINUTE", 60)
+    tokens_per_minute: int = env("TOKENS_PER_MINUTE", 0)
     request_timeout: float = env("REQUEST_TIMEOUT_SECONDS", 120)
     max_body_bytes: int = env("MAX_BODY_BYTES", 65536)
     max_output_tokens: int = env("MAX_OUTPUT_TOKENS", 512)

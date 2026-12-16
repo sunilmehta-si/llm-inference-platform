@@ -33,6 +33,7 @@ STREAM_FAILED = (
 REFUSED = {400, 404, 413, 422}
 BUSY = {429, 503}
 DEFAULT_MAX_TOKENS = 128
+USAGE = ("prompt", "completion")
 
 
 def retry_after(upstream: httpx.Response) -> str:
@@ -162,6 +163,9 @@ def create_app(settings: Settings | None = None, transport=None):
         registry=registry,
     )
     tokens = Counter("llm_completion_tokens_total", "Backend-reported tokens", registry=registry)
+    prompt_tokens = Counter(
+        "llm_prompt_tokens_total", "Backend-reported prompt tokens", registry=registry
+    )
     reloads = Counter(
         "llm_api_keys_reloads_total", "Reads of a changed keys file", ["outcome"], registry=registry
     )
@@ -171,7 +175,10 @@ def create_app(settings: Settings | None = None, transport=None):
         on_reload=lambda outcome: reloads.labels(outcome).inc(),
     )
     admission = Admission(
-        settings.max_inflight, settings.requests_per_minute, settings.max_inflight_per_key
+        settings.max_inflight,
+        settings.requests_per_minute,
+        per_client=settings.max_inflight_per_key,
+        tokens=settings.tokens_per_minute,
     )
     inflight.set_function(lambda: admission.active)
 
@@ -239,9 +246,16 @@ def create_app(settings: Settings | None = None, transport=None):
             admission.enter(client)
         except Rejected as refused:
             rejected.labels(refused.reason).inc()
-            code = {"rate": "rate_limited"}.get(refused.reason, refused.reason)
+            code = {"rate": "rate_limited", "tokens": "token_budget"}.get(
+                refused.reason, refused.reason
+            )
             headers = {"Retry-After": str(refused.retry_after)}
             raise ApiError(429, code, refused.message, headers) from None
+
+    def spend(client: str, prompt: int, completion: int):
+        prompt_tokens.inc(prompt)
+        tokens.inc(completion)
+        admission.spend(client, prompt + completion)
 
     @app.get("/healthz")
     async def health():
@@ -316,7 +330,7 @@ def create_app(settings: Settings | None = None, transport=None):
                     result = json.loads(raw)
                     if as_dict(result).get("error") or not as_list(as_dict(result).get("choices")):
                         raise ValueError("Invalid backend response")
-                    tokens.inc(reported(result, "completion_tokens"))
+                    spend(key, *(reported(result, f"{kind}_tokens") for kind in USAGE))
                     outcome = "success"
                     return JSONResponse(result)
             if "text/event-stream" not in upstream.headers.get("content-type", ""):
@@ -342,12 +356,12 @@ def create_app(settings: Settings | None = None, transport=None):
                     if not monitor.done or monitor.failed:
                         raise ValueError("Incomplete or failed backend stream")
                     stream_outcome = "success"
-                    tokens.inc(monitor.completion_tokens)
                 except (httpx.HTTPError, TimeoutError, ValueError):
                     stream_outcome = "error"
                     yield STREAM_FAILED
                     yield b"data: [DONE]\n\n"
                 finally:
+                    spend(key, monitor.prompt_tokens, monitor.completion_tokens)
                     await upstream.aclose()
                     admission.leave(key)
                     requests.labels(stream_outcome).inc()

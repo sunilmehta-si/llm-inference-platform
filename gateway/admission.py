@@ -35,10 +35,12 @@ class Bucket:
 class Admission:
     """One pool of slots for the model server; a rate, and a share of the pool, for each client."""
 
-    def __init__(self, max_inflight, per_minute, per_client=None, clock=time.monotonic):
+    def __init__(self, max_inflight, per_minute, per_client=0, tokens=0, clock=time.monotonic):
         self.max_inflight, self.per_minute, self.clock = max_inflight, per_minute, clock
+        self.tokens_per_minute = tokens
         self.per_client = per_client or max_inflight
         self.requests: dict[str, Bucket] = {}
+        self.tokens: dict[str, Bucket] = {}
         self.running: Counter[str] = Counter()
 
     @property
@@ -54,8 +56,17 @@ class Admission:
         requests = self.requests.setdefault(client, Bucket(self.per_minute, self.clock))
         if requests.refill() < 1:
             raise Rejected("rate", "Rate limit reached", requests.seconds_until(1))
+        if self.tokens_per_minute:
+            tokens = self.tokens.setdefault(client, Bucket(self.tokens_per_minute, self.clock))
+            if tokens.refill() <= 0:
+                raise Rejected("tokens", "Token budget used up", tokens.seconds_until(1))
         requests.level -= 1
         self.running[client] += 1
 
     def leave(self, client: str = "default"):
         self.running[client] -= 1
+
+    def spend(self, client: str, tokens: int):
+        """Charge what a request turned out to cost. A big one leaves a debt to wait out."""
+        if client in self.tokens:
+            self.tokens[client].level -= tokens
