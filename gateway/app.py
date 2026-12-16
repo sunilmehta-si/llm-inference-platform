@@ -179,6 +179,16 @@ def create_app(settings: Settings | None = None, transport=None):
         settings.requests_per_minute,
         per_client=settings.max_inflight_per_key,
         tokens=settings.tokens_per_minute,
+        queue=settings.max_queued,
+    )
+    Gauge("llm_queued", "Requests waiting for a slot", registry=registry).set_function(
+        lambda: len(admission.queue)
+    )
+    queue_seconds = Histogram(
+        "llm_queue_seconds",
+        "Time a request waited for a slot, given one or not",
+        buckets=(0.01, 0.1, 0.5, 1, 2, 5, 10, 30, 60),
+        registry=registry,
     )
     inflight.set_function(lambda: admission.active)
 
@@ -241,9 +251,10 @@ def create_app(settings: Settings | None = None, transport=None):
             )
         return client
 
-    def admit(client: str):
+    async def admit(client: str, request: Request):
+        arrived = time.monotonic()
         try:
-            admission.enter(client)
+            await unless_client_leaves(request, admission.wait(client, settings.queue_timeout))
         except Rejected as refused:
             rejected.labels(refused.reason).inc()
             code = {"rate": "rate_limited", "tokens": "token_budget"}.get(
@@ -251,6 +262,9 @@ def create_app(settings: Settings | None = None, transport=None):
             )
             headers = {"Retry-After": str(refused.retry_after)}
             raise ApiError(429, code, refused.message, headers) from None
+        finally:
+            if settings.max_queued:
+                queue_seconds.observe(time.monotonic() - arrived)
 
     def spend(client: str, prompt: int, completion: int):
         prompt_tokens.inc(prompt)
@@ -295,8 +309,12 @@ def create_app(settings: Settings | None = None, transport=None):
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
             rejected.labels("invalid").inc()
             raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
-        admit(key)
         start = time.monotonic()
+        try:
+            await admit(key, request)
+        except ClientGone:
+            rejected.labels("left_queue").inc()
+            return Response(status_code=499)
         upstream = None
         owns_slot = True
         mode = "stream" if body.stream else "json"

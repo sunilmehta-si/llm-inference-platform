@@ -177,6 +177,8 @@ CUDA performance or production readiness.
 - Keep model execution native on macOS; supporting services can run in containers.
 - Bound active inference requests and reject excess load with `429` instead of creating an
   unbounded gateway queue. The engine handles scheduling within the admitted workload.
+- `MAX_QUEUED` adds a short line, bounded in length and time, for bursts a retry would only move. A
+  freed slot goes to the request that waited longest, and a client that hangs up leaves the line.
 - Use a single gateway worker/replica for this demo. Admission/rate state is process-local;
   multi-replica operation needs shared enforcement or deliberately partitioned limits.
 - Never log prompts, generated content, or API keys in gateway logs or benchmark reports.

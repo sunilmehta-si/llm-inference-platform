@@ -77,3 +77,16 @@ def test_clients_that_leave_free_their_slots_and_stop_the_model(body):
             until(lambda: metric(client, "llm_inflight") == 0)
         until(lambda: engine.stats["running"] == 0)
         assert metric(client, 'llm_requests_total{outcome="cancelled"}') == 6
+
+
+def test_a_burst_waits_in_line_and_a_client_that_leaves_gives_up_its_place():
+    words = {**PAYLOAD, "messages": [{"role": "user", "content": "word " * 10}]}
+    with running(delay=0.02, max_inflight=1, max_queued=3) as (client, engine):
+        burst = [raw_request(client, words) for _ in range(4)]
+        until(lambda: metric(client, "llm_queued") == 3)
+        assert client.post("/v1/chat/completions", json=words, headers=HEADERS).status_code == 429
+        burst.pop().close()
+        until(lambda: metric(client, 'llm_rejected_total{reason="left_queue"}') == 1)
+        assert all(c.recv(64).startswith(b"HTTP/1.1 200") for c in burst)
+        until(lambda: metric(client, "llm_inflight") == 0)
+        assert engine.stats["requests"] == 3 and metric(client, "llm_queued") == 0

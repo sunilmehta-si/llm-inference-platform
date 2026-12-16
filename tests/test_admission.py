@@ -1,5 +1,7 @@
 """Who may start a request now, and when a refused one may come back."""
 
+import asyncio
+
 import pytest
 from support import HEADERS, PAYLOAD, STREAM, chat, metric, serve
 
@@ -104,3 +106,72 @@ def test_tokens_are_charged_for_both_kinds_of_answer():
             assert (refused.status_code, refused.json()["error"]["code"]) == (429, "token_budget")
             assert metric(c, "llm_prompt_tokens_total") == 7
             assert metric(c, "llm_completion_tokens_total") == 2
+
+
+async def line_up(admission, *clients, seconds=5):
+    waiting = [asyncio.create_task(admission.wait(client, seconds)) for client in clients]
+    await asyncio.sleep(0)
+    return waiting
+
+
+async def test_a_freed_slot_goes_to_the_longest_waiting():
+    admission = Admission(max_inflight=1, per_minute=600, queue=2)
+    admission.enter("a")
+    first, second = await line_up(admission, "b", "c")
+    assert refusal(admission, "d")[0] == "capacity"
+    with pytest.raises(Rejected):  # the line is full
+        await admission.wait("d", 5)
+    admission.leave("a")
+    await first
+    assert (admission.active, second.done()) == (1, False)
+    admission.leave("b")
+    await second
+    assert (admission.active, admission.queue) == (1, [])
+
+
+async def test_waiting_ends_after_the_given_time():
+    admission = Admission(max_inflight=1, per_minute=600, queue=2)
+    admission.enter("a")
+    with pytest.raises(Rejected, match="capacity"):
+        await admission.wait("b", 0.01)
+    assert admission.queue == []
+    admission.leave("a")
+    assert admission.active == 0
+
+
+async def test_a_client_at_its_share_does_not_hold_up_the_line():
+    admission = Admission(max_inflight=2, per_minute=600, per_client=1, queue=5)
+    admission.enter("shop")
+    admission.enter("search")
+    shop, other = await line_up(admission, "shop", "other")
+    admission.leave("search")
+    await other
+    assert not shop.done()
+    admission.leave("shop")
+    await shop
+    assert admission.active == 2
+
+
+@pytest.mark.parametrize("slot_came_first", [False, True])
+async def test_leaving_the_line_never_keeps_a_slot(slot_came_first):
+    admission = Admission(max_inflight=1, per_minute=600, queue=2)
+    admission.enter("a")
+    (waiting,) = await line_up(admission, "b")
+    if slot_came_first:
+        admission.leave("a")
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    if not slot_came_first:
+        admission.leave("a")
+    assert (admission.active, admission.queue) == (0, [])
+
+
+async def test_a_rate_refusal_is_told_at_once_not_waited_for():
+    admission = Admission(max_inflight=1, per_minute=1, queue=2, clock=Clock())
+    await admission.wait("a", 5)
+    (waiting,) = await line_up(admission, "a")  # no slot, and no rate left either
+    admission.leave("a")
+    with pytest.raises(Rejected) as caught:
+        await waiting
+    assert caught.value.reason == "rate" and admission.active == 0

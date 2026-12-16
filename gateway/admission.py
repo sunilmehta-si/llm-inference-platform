@@ -1,12 +1,15 @@
 """Admission: how many requests run at once, and how many may start in a minute.
 
-Process-local and free of awaits, so each call is atomic on the event loop and a slot can be given
-back from a `finally` that is itself being cancelled.
+Process-local. Only `wait` awaits; the rest is atomic on the event loop, so a slot can be given back
+from a `finally` that is itself being cancelled.
 """
 
+import asyncio
 import math
 import time
 from collections import Counter
+
+SLOTS = {"capacity", "client_capacity"}  # refusals that end when a request does
 
 
 class Rejected(Exception):
@@ -35,9 +38,12 @@ class Bucket:
 class Admission:
     """One pool of slots for the model server; a rate, and a share of the pool, for each client."""
 
-    def __init__(self, max_inflight, per_minute, per_client=0, tokens=0, clock=time.monotonic):
+    def __init__(
+        self, max_inflight, per_minute, per_client=0, tokens=0, queue=0, clock=time.monotonic
+    ):
         self.max_inflight, self.per_minute, self.clock = max_inflight, per_minute, clock
-        self.tokens_per_minute = tokens
+        self.tokens_per_minute, self.max_queued = tokens, queue
+        self.queue: list[tuple[str, asyncio.Future]] = []
         self.per_client = per_client or max_inflight
         self.requests: dict[str, Bucket] = {}
         self.tokens: dict[str, Bucket] = {}
@@ -63,8 +69,47 @@ class Admission:
         requests.level -= 1
         self.running[client] += 1
 
+    async def wait(self, client: str, seconds: float):
+        """Take a slot; when none is free, stand in line for one, if the line has room."""
+        try:
+            return self.enter(client)
+        except Rejected as refused:
+            if refused.reason not in SLOTS or len(self.queue) >= self.max_queued:
+                raise
+            why = refused
+        place = (client, asyncio.get_running_loop().create_future())
+        self.queue.append(place)
+        try:
+            async with asyncio.timeout(seconds):
+                await place[1]
+        except TimeoutError:
+            raise why from None
+        except asyncio.CancelledError:
+            if place[1].done() and not place[1].cancelled() and not place[1].exception():
+                self.leave(client)  # the slot came just as the client left
+            raise
+        finally:
+            if place in self.queue:
+                self.queue.remove(place)
+
     def leave(self, client: str = "default"):
+        """Give the slot back, and hand it to whoever has waited longest and may have it."""
         self.running[client] -= 1
+        for place in list(self.queue):
+            waiting, turn = place
+            if turn.done():
+                continue
+            try:
+                self.enter(waiting)
+            except Rejected as refused:
+                if refused.reason == "capacity":
+                    break
+                if refused.reason == "client_capacity":
+                    continue  # at its own share; the slot goes to the next in line
+                turn.set_exception(refused)
+            else:
+                turn.set_result(None)
+            self.queue.remove(place)
 
     def spend(self, client: str, tokens: int):
         """Charge what a request turned out to cost. A big one leaves a debt to wait out."""

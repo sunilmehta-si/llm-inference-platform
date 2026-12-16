@@ -20,6 +20,8 @@ class Settings:
     model: str = env("MODEL_ID", "mlx-community/Qwen2.5-7B-Instruct-4bit")
     max_inflight: int = env("MAX_INFLIGHT", 4)
     max_inflight_per_key: int = env("MAX_INFLIGHT_PER_KEY", 0)
+    max_queued: int = env("MAX_QUEUED", 0)
+    queue_timeout: float = env("QUEUE_TIMEOUT_SECONDS", 5)
     requests_per_minute: int = env("REQUESTS_PER_MINUTE", 60)
     tokens_per_minute: int = env("TOKENS_PER_MINUTE", 0)
     request_timeout: float = env("REQUEST_TIMEOUT_SECONDS", 120)
