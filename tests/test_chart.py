@@ -13,6 +13,7 @@ import yaml
 from gateway.config import Settings
 
 CHART = Path(__file__).resolve().parents[1] / "deploy/helm/inference"
+ENGINE = "http://vllm.models:8000"  # an engine outside the chart, for the gateway profile
 pytestmark = pytest.mark.skipif(not shutil.which("helm"), reason="helm is not installed")
 
 
@@ -24,7 +25,8 @@ def helm(*arguments):
 def render(*values, nvidia=False):
     """The chart's objects by (kind, name without the release prefix)."""
     profile = ["-f", str(CHART / "values-nvidia.yaml")] if nvidia else []
-    sets = [part for value in ("gateway.existingSecret=key", *values) for part in ("--set", value)]
+    given = ("gateway.existingSecret=key", *([] if nvidia else [f"gateway.backendUrl={ENGINE}"]))
+    sets = [part for value in (*given, *values) for part in ("--set", value)]
     run = helm(*profile, *sets)
     assert run.returncode == 0, run.stderr
     objects = [document for document in yaml.safe_load_all(run.stdout) if document]
@@ -46,6 +48,13 @@ def flag(args, name):
 def test_the_gateway_profile_has_no_engine():
     assert {name for _, name in render()} == {"gateway"}
     assert ("Deployment", "engine") in render(nvidia=True)
+
+
+def test_without_its_own_engine_the_gateway_must_be_told_where_one_is():
+    refused = helm("--set", "gateway.existingSecret=key")
+    assert refused.returncode and "gateway.backendUrl" in refused.stderr
+    assert env(render())["BACKEND_URL"] == ENGINE
+    assert env(render(nvidia=True))["BACKEND_URL"] == "http://inference-engine:8001"
 
 
 def test_the_engine_image_is_pinned_and_gets_the_model_first():
