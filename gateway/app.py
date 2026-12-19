@@ -348,6 +348,12 @@ def create_app(settings: Settings | None = None, transport=None):
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
             rejected.labels("invalid").inc()
             raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
+        if body.stream_options is not None and not body.stream:
+            # The model server refuses it too, and the client would be told its prompt is too long.
+            rejected.labels("invalid").inc()
+            raise ApiError(
+                400, "stream_options_without_stream", "stream_options needs stream: true"
+            )
         name = request.state.request_id
         call = Call(telemetry, name, key, "stream" if body.stream else "json")
         try:

@@ -76,3 +76,12 @@ def test_n_of_one_and_user_are_accepted_and_kept_here():
     status, body = sent({**PAYLOAD, "n": 1, "user": "customer-42"})
     assert status == 200
     assert "customer-42" not in json.dumps(body) and "n" not in body
+
+
+def test_stream_options_without_stream_is_refused_here_with_the_reason():
+    with serve() as c:
+        response = chat(c, {**PAYLOAD, "stream_options": {"include_usage": True}})
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "stream_options_without_stream"
+    assert sent({**PAYLOAD, "stream_options": {"include_usage": True}})[1] is None
+    assert sent({**PAYLOAD, "stream": True, "stream_options": {"include_usage": False}})[0] == 200
