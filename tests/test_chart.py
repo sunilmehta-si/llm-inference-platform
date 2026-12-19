@@ -13,6 +13,7 @@ import yaml
 from gateway.config import Settings
 
 CHART = Path(__file__).resolve().parents[1] / "deploy/helm/inference"
+ENGINE = "http://vllm.models:8000"  # an engine outside the chart, for the gateway profile
 pytestmark = pytest.mark.skipif(not shutil.which("helm"), reason="helm is not installed")
 
 
@@ -24,7 +25,8 @@ def helm(*arguments):
 def render(*values, nvidia=False):
     """The chart's objects by (kind, name without the release prefix)."""
     profile = ["-f", str(CHART / "values-nvidia.yaml")] if nvidia else []
-    sets = [part for value in ("gateway.existingSecret=key", *values) for part in ("--set", value)]
+    given = ("gateway.existingSecret=key", *([] if nvidia else [f"gateway.backendUrl={ENGINE}"]))
+    sets = [part for value in (*given, *values) for part in ("--set", value)]
     run = helm(*profile, *sets)
     assert run.returncode == 0, run.stderr
     objects = [document for document in yaml.safe_load_all(run.stdout) if document]
@@ -48,6 +50,13 @@ def test_the_gateway_profile_has_no_engine():
     assert ("Deployment", "engine") in render(nvidia=True)
 
 
+def test_without_its_own_engine_the_gateway_must_be_told_where_one_is():
+    refused = helm("--set", "gateway.existingSecret=key")
+    assert refused.returncode and "gateway.backendUrl" in refused.stderr
+    assert env(render())["BACKEND_URL"] == ENGINE
+    assert env(render(nvidia=True))["BACKEND_URL"] == "http://inference-engine:8001"
+
+
 def test_the_engine_image_is_pinned_and_gets_the_model_first():
     engine = container(render(nvidia=True), "engine")
     assert re.fullmatch(r"vllm/vllm-openai:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", engine["image"])
@@ -63,6 +72,17 @@ def test_every_gateway_setting_can_be_set_and_is_one():
     got = env(render("gateway.env.MAX_QUEUED=8", "gateway.requestTimeoutSeconds=30"))
     assert (got["MAX_QUEUED"], got["REQUEST_TIMEOUT_SECONDS"]) == ("8", "30")
     assert set(got) <= {item.metadata["env"] for item in fields(Settings)}
+
+
+def test_gateway_env_cannot_set_what_the_chart_sets_itself():
+    template = (CHART / "templates/gateway.yaml").read_text()
+    own = set(re.findall(r"name: ([A-Z_]+)", template))
+    schema = json.loads((CHART / "values.schema.json").read_text())
+    names = schema["properties"]["gateway"]["properties"]["env"]["propertyNames"]
+    assert set(names["not"]["enum"]) == own
+    for name in ("MAX_INFLIGHT", "GATEWAY_API_KEY", "BACKEND_URL"):
+        run = helm("--set", "gateway.existingSecret=key", "--set", f"gateway.env.{name}=1")
+        assert run.returncode and "schema" in run.stderr, name
 
 
 def test_engine_limits_come_from_the_values():

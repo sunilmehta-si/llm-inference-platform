@@ -75,3 +75,24 @@ def test_an_event_with_both_text_and_usage_is_never_dropped():
     both = event({"choices": [{"delta": {"content": "x"}}], "usage": {"completion_tokens": 1}})
     with serve(lambda r: sse(both, DONE)) as c:
         assert '"content": "x"' in chat(c, STREAM).text
+
+
+def test_a_stream_the_backend_ends_with_an_error_has_one_error_one_done_and_no_engine_text():
+    failure = event({"error": {"message": "private: CUDA out of memory", "code": 500}})
+    with serve(lambda r: sse(ROLE, HELLO, failure, HELLO, DONE)) as c:
+        text = chat(c, STREAM).text
+        got = events(text)
+        assert "private" not in text and got.count("[DONE]") == 1 and got[-1] == "[DONE]"
+        assert [json.loads(e).get("error", {}).get("message") for e in got[:-1]] == [
+            None,
+            None,
+            "Backend stream failed",
+        ]
+        assert metric(c, 'llm_requests_total{outcome="error"}') == 1
+
+
+def test_a_done_that_never_reached_the_client_is_still_sent():
+    # [DONE] and a broken event in one chunk: the chunk fails, so none of it was passed on.
+    with serve(lambda r: sse(HELLO, DONE + b"data: {broken\n\n")) as c:
+        got = events(chat(c, STREAM).text)
+        assert got[-1] == "[DONE]" and "Backend stream failed" in got[-2]

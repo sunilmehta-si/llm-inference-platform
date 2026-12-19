@@ -189,11 +189,18 @@ async def test_capacity_and_cancellation_release():
 
 
 async def test_the_wait_for_a_slot_counts_towards_the_deadline():
-    async def blocked(request):
+    calls = []
+
+    async def first_quick_then_blocked(request):
+        calls.append(request)
+        if len(calls) == 1:
+            await asyncio.sleep(0.2)
+            return httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}]})
         await asyncio.Event().wait()
 
     app = create_app(
-        settings(max_inflight=1, max_queued=1, request_timeout=0.5), httpx.MockTransport(blocked)
+        settings(max_inflight=1, max_queued=1, queue_timeout=0.4, request_timeout=0.5),
+        httpx.MockTransport(first_quick_then_blocked),
     )
     async with (
         app.router.lifespan_context(app),
@@ -202,12 +209,17 @@ async def test_the_wait_for_a_slot_counts_towards_the_deadline():
             base_url="http://test",
         ) as c,
     ):
-        start = asyncio.get_running_loop().time()
-        both = await asyncio.gather(
-            *(c.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS) for _ in range(2))
-        )
-        assert [response.status_code for response in both] == [504, 504]
-        assert asyncio.get_running_loop().time() - start < 0.9  # not one timeout after the other
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+
+        async def timed():
+            response = await c.post("/v1/chat/completions", json=PAYLOAD, headers=HEADERS)
+            return response.status_code, loop.time() - start
+
+        (first, _), (second, took) = await asyncio.gather(timed(), timed())
+        assert (first, second) == (200, 504)
+        # 0.2 s in line, then the rest of its 0.5 s, not 0.5 s more
+        assert 0.45 < took < 0.65
 
 
 async def test_chunked_body_limit():

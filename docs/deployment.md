@@ -49,7 +49,8 @@ benchmark comparisons must document that difference. The engine can take many mi
 download/load weights, so the startup probe allows a long initialization window.
 
 For an existing backend, omit `values-nvidia.yaml` and set `gateway.backendUrl` and
-`gateway.model` to match it. The chart derives its default engine service URL from the release name.
+`gateway.model` to match it; without either, the install stops and says so. With the chart's own
+engine, the gateway finds it by the release name.
 
 ## Scope
 

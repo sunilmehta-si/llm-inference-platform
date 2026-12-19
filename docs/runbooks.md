@@ -28,7 +28,9 @@ wired-memory limits automatically.
 - `You have N requests running`: this key is at its share, `MAX_INFLIGHT_PER_KEY`; others are not affected.
 - `Rate limit reached`: this key used its `REQUESTS_PER_MINUTE`.
 - `Token budget used up`: this key used its `TOKENS_PER_MINUTE`, prompt and output together. A request is
-  charged when it ends, so a large one can leave a debt; `Retry-After` says when it is paid off.
+  charged when it ends, so a large one can leave a debt; `Retry-After` says when it is paid off. One that
+  ends without the model server's count, because the client left or the stream broke, is charged its
+  `max_tokens`.
 - Honor `Retry-After`, reduce arrival rate, and inspect `llm_rejected_total`.
 - Raise limits only after testing memory and latency at the proposed concurrency.
 
@@ -43,6 +45,7 @@ wired-memory limits automatically.
    | `busy` | it answered 429 or 503; the client got a 503 with `Retry-After` |
    | `timeout` | no answer, or no end of it, within `REQUEST_TIMEOUT_SECONDS` |
    | `disconnected` | the connection broke while it was answering: look for a crash or an OOM kill |
+   | `status_404` | it does not serve `MODEL_ID` under that name; compare with its `/v1/models` |
    | `status_500` and the like | its own error; its log has the cause |
    | `bad_response` | not a completion, or a stream that ended early |
 

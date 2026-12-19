@@ -97,8 +97,8 @@ switching are rejected, not ignored. `user` is accepted and not passed on. The e
 ## Configuration
 
 The gateway reads environment variables. `python -m gateway check` prints what is in force, without secrets,
-and a wrong value stops the start with one line that names the variable. In the Helm chart, set any of them
-under `gateway.env`.
+and a wrong value stops the start with one line that names the variable. In the Helm chart, set them
+under `gateway.env`, except those the chart has its own values for, such as `gateway.maxInflight`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -110,13 +110,15 @@ under `gateway.env`.
 | `MAX_INFLIGHT` | `4` | Requests running at once |
 | `MAX_INFLIGHT_PER_KEY` | `0` | The same for one key; 0 is no limit of its own |
 | `MAX_QUEUED` | `0` | Requests that may wait for a slot; 0 refuses at once |
-| `QUEUE_TIMEOUT_SECONDS` | `5` | How long they may wait |
+| `QUEUE_TIMEOUT_SECONDS` | `5` | How long they may wait; shorter than the deadline, which counts the wait |
 | `REQUESTS_PER_MINUTE` | `60` | Per key |
 | `TOKENS_PER_MINUTE` | `0` | Per key, prompt and output together; 0 is no budget |
 | `REQUEST_TIMEOUT_SECONDS` | `120` | From a request's arrival to its last byte |
 | `BODY_TIMEOUT_SECONDS` | `10` | For the upload of the request |
 | `MAX_BODY_BYTES` | `65536` | Larger requests get a 413 |
 | `MAX_OUTPUT_TOKENS` | `512` | The most `max_tokens` may ask for |
+
+`GATEWAY_HOST` (`127.0.0.1`, and `0.0.0.0` in the image) and `GATEWAY_PORT` (`8000`) set where it listens.
 
 Every response carries an `X-Request-ID`, the client's own if it sent one. The gateway logs one JSON line per
 request with that id, the client's name, outcome, time and tokens, and never a prompt, an answer or a key.

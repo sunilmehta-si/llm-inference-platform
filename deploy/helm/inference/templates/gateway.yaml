@@ -31,6 +31,9 @@ spec:
             {{- if .Values.gateway.apiKeysSecret }}
             - {name: API_KEYS_FILE, value: /etc/gateway/api-keys}
             {{- end }}
+            {{- if not (or .Values.engine.enabled .Values.gateway.backendUrl) }}
+            {{- fail "Set gateway.backendUrl to the engine to use, or engine.enabled=true for this chart's own" }}
+            {{- end }}
             - name: BACKEND_URL
               value: {{ default (printf "http://%s-engine:8001" .Release.Name) .Values.gateway.backendUrl | quote }}
             {{- if .Values.engine.apiKeySecret }}

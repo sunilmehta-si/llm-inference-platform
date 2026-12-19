@@ -25,8 +25,8 @@ lint:
 check: lint test helm-check
 
 helm-check:
-	helm lint deploy/helm/inference --set gateway.existingSecret=inference-gateway-key
-	helm template inference deploy/helm/inference --set gateway.existingSecret=inference-gateway-key >/dev/null
+	helm lint deploy/helm/inference --set gateway.existingSecret=inference-gateway-key --set gateway.backendUrl=http://vllm.models:8000
+	helm template inference deploy/helm/inference --set gateway.existingSecret=inference-gateway-key --set gateway.backendUrl=http://vllm.models:8000 >/dev/null
 	helm template inference deploy/helm/inference -f deploy/helm/inference/values-nvidia.yaml --set gateway.existingSecret=inference-gateway-key >/dev/null
 
 # promtool comes with the Prometheus image that the local stack runs.

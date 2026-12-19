@@ -25,14 +25,15 @@ from gateway.keys import Keys
 from gateway.protocol import StreamMonitor, as_dict, as_list, reported
 from gateway.telemetry import Call, Telemetry, log_to_stderr
 
-# The backend's answers that are about the request or the moment, not about a fault. Its 401 and 403
-# are not here: the client's key was accepted, so they mean the gateway is set up wrong.
+# The backend's answers that are about the request or the moment, not about a fault. Its 401, 403
+# and 404 are not here: the key was accepted and the model is the configured one, so they mean the
+# gateway is set up wrong. vLLM's 404 is "The model `X` does not exist": not the name it serves.
 STREAM_FAILED = (
     b"data: "
     + json.dumps(error_body(502, "model_server_error", "Backend stream failed")).encode()
     + b"\n\n"
 )
-REFUSED = {400, 404, 413, 422}
+REFUSED = {400, 413, 422}
 BUSY = {429, 503}
 DEFAULT_MAX_TOKENS = 128
 
@@ -330,9 +331,13 @@ def create_app(settings: Settings | None = None, transport=None):
     async def metrics():
         return Response(generate_latest(telemetry.registry), media_type="text/plain; version=0.0.4")
 
+    started = int(time.time())
+
     @app.get("/v1/models", dependencies=[Depends(authorize)])
     async def models():
-        return {"object": "list", "data": [{"id": settings.model, "object": "model"}]}
+        """The fields of OpenAI's Model object, all of them required there."""
+        model = {"id": settings.model, "object": "model", "created": started, "owned_by": "gateway"}
+        return {"object": "list", "data": [model]}
 
     @app.post("/v1/chat/completions")
     async def chat(body: ChatRequest, request: Request, key: str = Depends(authorize)):
@@ -348,6 +353,12 @@ def create_app(settings: Settings | None = None, transport=None):
         if body.stream_options and set(body.stream_options) - {"include_usage"}:
             rejected.labels("invalid").inc()
             raise ApiError(400, "unsupported_stream_option", "Unsupported stream option")
+        if body.stream_options is not None and not body.stream:
+            # The model server refuses it too, and the client would be told its prompt is too long.
+            rejected.labels("invalid").inc()
+            raise ApiError(
+                400, "stream_options_without_stream", "stream_options needs stream: true"
+            )
         name = request.state.request_id
         call = Call(telemetry, name, key, "stream" if body.stream else "json")
         try:
@@ -357,6 +368,7 @@ def create_app(settings: Settings | None = None, transport=None):
             return Response(status_code=499)
         upstream = None
         owns_slot = True
+        generating = False  # the model server accepted the request and is producing an answer
 
         def remaining() -> float:
             """One deadline from arrival to the last byte, the wait for a slot included."""
@@ -369,7 +381,12 @@ def create_app(settings: Settings | None = None, transport=None):
                     await upstream.aclose()
             finally:
                 admission.leave(key)
-                admission.spend(key, call.prompt_tokens + call.completion_tokens)
+                spent = call.prompt_tokens + call.completion_tokens
+                if generating and not spent:
+                    # No usage came, because the client left or the stream broke: charge the most it
+                    # could have cost, so hanging up before the end is not a way round the budget.
+                    spent = max_tokens
+                admission.spend(key, spent)
                 call.end()
 
         try:
@@ -399,6 +416,7 @@ def create_app(settings: Settings | None = None, transport=None):
                         {"Retry-After": retry_after(upstream)},
                     )
                 upstream.raise_for_status()
+                generating = True
                 if not body.stream:
                     raw = await unless_client_leaves(request, upstream.aread())
                     result = json.loads(raw)
@@ -429,8 +447,9 @@ def create_app(settings: Settings | None = None, transport=None):
                     call.outcome = "success"
                 except (httpx.HTTPError, TimeoutError, ValueError) as error:
                     call.failed(error)
-                    yield STREAM_FAILED
-                    yield b"data: [DONE]\n\n"
+                    if not monitor.passed_done:  # after [DONE] a client reads nothing more
+                        yield STREAM_FAILED
+                        yield b"data: [DONE]\n\n"
                 finally:
                     call.prompt_tokens = monitor.prompt_tokens
                     call.completion_tokens = monitor.completion_tokens

@@ -2,7 +2,7 @@
 
 import httpx
 import pytest
-from support import PAYLOAD, chat, metric, serve
+from support import HEADERS, PAYLOAD, chat, metric, serve
 
 
 @pytest.mark.parametrize("body", ["[]", "3", '"text"', "null", '{"choices": 1}', '{"choices": {}}'])
@@ -20,7 +20,7 @@ def test_odd_usage_does_not_lose_the_answer(usage):
         assert metric(c, "llm_completion_tokens_total") == 0
 
 
-@pytest.mark.parametrize("status", [400, 404, 413, 422])
+@pytest.mark.parametrize("status", [400, 413, 422])
 def test_a_request_the_backend_refuses_is_the_clients_error(status):
     with serve(lambda r: httpx.Response(status, text="private: maximum context is 4096")) as c:
         response = chat(c)
@@ -41,11 +41,21 @@ def test_a_busy_backend_is_a_503_to_retry(status, header, expected):
         assert metric(c, 'llm_requests_total{outcome="error"}') == 1
 
 
-@pytest.mark.parametrize("status", [401, 403, 500, 502])
+@pytest.mark.parametrize("status", [401, 403, 404, 500, 502])
 def test_a_broken_backend_is_a_502(status):
     with serve(lambda r: httpx.Response(status, text="private backend information")) as c:
         response = chat(c)
         assert response.status_code == 502 and "private" not in response.text
+        assert metric(c, f'llm_backend_errors_total{{reason="status_{status}"}}') == 1
+
+
+def test_a_model_the_engine_does_not_serve_is_the_gateways_fault_not_the_clients():
+    # vLLM's answer when MODEL_ID is not the name it serves the model under
+    missing = {"error": {"message": "The model `test-model` does not exist.", "code": 404}}
+    with serve(lambda r: httpx.Response(404, json=missing)) as c:
+        response = chat(c)
+        assert response.status_code == 502 and "context" not in response.text
+        assert metric(c, 'llm_requests_total{outcome="error"}') == 1
 
 
 @pytest.mark.parametrize(
@@ -75,3 +85,17 @@ def test_a_validation_error_names_the_field_and_never_repeats_the_prompt():
         response = chat(c, body)
         assert response.json()["error"]["param"] == "messages.0.role"
         assert "secret plans" not in response.text and "robot" not in response.text
+
+
+@pytest.mark.parametrize("raw", [b"{bad", b'{"model": "x",}'])
+def test_a_body_that_is_not_json_is_named_as_such(raw):
+    with serve() as c:
+        headers = {**HEADERS, "content-type": "application/json"}
+        response = c.post("/v1/chat/completions", content=raw, headers=headers)
+        error = response.json()["error"]
+        assert (response.status_code, error["code"], error["param"]) == (
+            422,
+            "invalid_json",
+            "body",
+        )
+        assert metric(c, 'llm_rejected_total{reason="invalid"}') == 1
