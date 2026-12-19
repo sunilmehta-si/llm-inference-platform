@@ -77,12 +77,17 @@ def test_an_event_with_both_text_and_usage_is_never_dropped():
         assert '"content": "x"' in chat(c, STREAM).text
 
 
-def test_a_stream_the_backend_ends_with_an_error_has_one_done_and_counts_as_failed():
-    failure = event({"error": {"message": "engine died", "code": 500}})
-    with serve(lambda r: sse(ROLE, HELLO, failure, DONE)) as c:
-        got = events(chat(c, STREAM).text)
-        assert got.count("[DONE]") == 1 and got[-1] == "[DONE]"
-        assert json.loads(got[-2])["error"]["message"] == "engine died"
+def test_a_stream_the_backend_ends_with_an_error_has_one_error_one_done_and_no_engine_text():
+    failure = event({"error": {"message": "private: CUDA out of memory", "code": 500}})
+    with serve(lambda r: sse(ROLE, HELLO, failure, HELLO, DONE)) as c:
+        text = chat(c, STREAM).text
+        got = events(text)
+        assert "private" not in text and got.count("[DONE]") == 1 and got[-1] == "[DONE]"
+        assert [json.loads(e).get("error", {}).get("message") for e in got[:-1]] == [
+            None,
+            None,
+            "Backend stream failed",
+        ]
         assert metric(c, 'llm_requests_total{outcome="error"}') == 1
 
 

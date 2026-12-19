@@ -47,7 +47,9 @@ class StreamMonitor:
             if line.startswith(b"data:"):
                 self.read(line[5:].strip())
             elif not line.strip():
-                if not self.drop:
+                # From an error event on, nothing is passed on: the engine's message stays here,
+                # and the gateway ends the stream with its own error and [DONE].
+                if not self.drop and not self.failed:
                     out += self.event
                     ends = ends or any(part[5:].strip() == b"[DONE]" for part in self.event)
                 self.event, self.held, self.drop = [], 0, False
