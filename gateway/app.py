@@ -368,6 +368,7 @@ def create_app(settings: Settings | None = None, transport=None):
             return Response(status_code=499)
         upstream = None
         owns_slot = True
+        generating = False  # the model server accepted the request and is producing an answer
 
         def remaining() -> float:
             """One deadline from arrival to the last byte, the wait for a slot included."""
@@ -380,7 +381,12 @@ def create_app(settings: Settings | None = None, transport=None):
                     await upstream.aclose()
             finally:
                 admission.leave(key)
-                admission.spend(key, call.prompt_tokens + call.completion_tokens)
+                spent = call.prompt_tokens + call.completion_tokens
+                if generating and not spent:
+                    # No usage came, because the client left or the stream broke: charge the most it
+                    # could have cost, so hanging up before the end is not a way round the budget.
+                    spent = max_tokens
+                admission.spend(key, spent)
                 call.end()
 
         try:
@@ -410,6 +416,7 @@ def create_app(settings: Settings | None = None, transport=None):
                         {"Retry-After": retry_after(upstream)},
                     )
                 upstream.raise_for_status()
+                generating = True
                 if not body.stream:
                     raw = await unless_client_leaves(request, upstream.aread())
                     result = json.loads(raw)

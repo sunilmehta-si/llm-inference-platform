@@ -3,8 +3,9 @@
 import asyncio
 import time
 
+import httpx
 import pytest
-from support import HEADERS, PAYLOAD, STREAM, chat, metric, serve
+from support import HEADERS, HELLO, PAYLOAD, STREAM, chat, metric, serve, sse
 
 from gateway.admission import Admission, Rejected
 
@@ -107,6 +108,21 @@ def test_tokens_are_charged_for_both_kinds_of_answer():
             assert (refused.status_code, refused.json()["error"]["code"]) == (429, "token_budget")
             assert metric(c, "llm_prompt_tokens_total") == 7
             assert metric(c, "llm_completion_tokens_total") == 2
+
+
+def test_a_stream_that_ends_without_usage_is_charged_its_max_tokens():
+    broken = sse(HELLO, error=httpx.ReadError("gone"))
+    asked = {**STREAM, "max_tokens": 50}
+    with serve(lambda r: broken, tokens_per_minute=40) as c:
+        assert "Backend stream failed" in chat(c, asked).text
+        refused = chat(c, asked)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (429, "token_budget")
+        assert metric(c, "llm_completion_tokens_total") == 0  # the metric stays what was reported
+
+
+def test_a_request_the_model_server_refused_costs_no_tokens():
+    with serve(lambda r: httpx.Response(400), tokens_per_minute=40) as c:
+        assert [chat(c, {**PAYLOAD, "max_tokens": 50}).status_code for _ in range(2)] == [400, 400]
 
 
 async def line_up(admission, *clients, seconds=5):

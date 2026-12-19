@@ -28,7 +28,9 @@ wired-memory limits automatically.
 - `You have N requests running`: this key is at its share, `MAX_INFLIGHT_PER_KEY`; others are not affected.
 - `Rate limit reached`: this key used its `REQUESTS_PER_MINUTE`.
 - `Token budget used up`: this key used its `TOKENS_PER_MINUTE`, prompt and output together. A request is
-  charged when it ends, so a large one can leave a debt; `Retry-After` says when it is paid off.
+  charged when it ends, so a large one can leave a debt; `Retry-After` says when it is paid off. One that
+  ends without the model server's count, because the client left or the stream broke, is charged its
+  `max_tokens`.
 - Honor `Retry-After`, reduce arrival rate, and inspect `llm_rejected_total`.
 - Raise limits only after testing memory and latency at the proposed concurrency.
 
