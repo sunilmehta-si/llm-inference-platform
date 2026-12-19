@@ -27,6 +27,7 @@ def test_check_prints_every_setting_and_no_secret():
     out, err = run.communicate(timeout=20)
     assert run.returncode == 0, err
     assert "clients: default" in out and "MAX_INFLIGHT=9" in out and "GATEWAY_API_KEY=(set)" in out
+    assert "GATEWAY_HOST=127.0.0.1" in out and "GATEWAY_PORT=8000" in out
     assert KEY not in out + err and "engine-secret" not in out + err
 
 
@@ -36,6 +37,9 @@ def test_check_prints_every_setting_and_no_secret():
         ({}, "gateway: Set GATEWAY_API_KEY or API_KEYS_FILE"),
         ({"GATEWAY_API_KEY": KEY, "MAX_INFLIGHT": "x"}, "gateway: MAX_INFLIGHT must be a whole"),
         ({"API_KEYS_FILE": "/no/such/file"}, "/no/such/file"),
+        ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "http"}, "gateway: GATEWAY_PORT must be a port"),
+        ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "70000"}, "gateway: GATEWAY_PORT must be a port"),
+        ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "0"}, "gateway: GATEWAY_PORT must be a port"),
     ],
 )
 def test_a_bad_setting_is_one_line_not_a_traceback(env, problem):

@@ -118,6 +118,8 @@ under `gateway.env`.
 | `MAX_BODY_BYTES` | `65536` | Larger requests get a 413 |
 | `MAX_OUTPUT_TOKENS` | `512` | The most `max_tokens` may ask for |
 
+`GATEWAY_HOST` (`127.0.0.1`, and `0.0.0.0` in the image) and `GATEWAY_PORT` (`8000`) set where it listens.
+
 Every response carries an `X-Request-ID`, the client's own if it sent one. The gateway logs one JSON line per
 request with that id, the client's name, outcome, time and tokens, and never a prompt, an answer or a key.
 
