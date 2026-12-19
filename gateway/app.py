@@ -25,14 +25,15 @@ from gateway.keys import Keys
 from gateway.protocol import StreamMonitor, as_dict, as_list, reported
 from gateway.telemetry import Call, Telemetry, log_to_stderr
 
-# The backend's answers that are about the request or the moment, not about a fault. Its 401 and 403
-# are not here: the client's key was accepted, so they mean the gateway is set up wrong.
+# The backend's answers that are about the request or the moment, not about a fault. Its 401, 403
+# and 404 are not here: the key was accepted and the model is the configured one, so they mean the
+# gateway is set up wrong. vLLM's 404 is "The model `X` does not exist": not the name it serves.
 STREAM_FAILED = (
     b"data: "
     + json.dumps(error_body(502, "model_server_error", "Backend stream failed")).encode()
     + b"\n\n"
 )
-REFUSED = {400, 404, 413, 422}
+REFUSED = {400, 413, 422}
 BUSY = {429, 503}
 DEFAULT_MAX_TOKENS = 128
 

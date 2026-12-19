@@ -11,9 +11,9 @@
 6. Completion, error, timeout, and cancellation close the upstream response and release capacity.
 
 The body-size limit bounds bytes, not tokenizer context length. vLLM applies the configured
-4096-token context limit after tokenization. A request the engine refuses (400, 404, 413, 422) comes
+4096-token context limit after tokenization. A request the engine refuses (400, 413, 422) comes
 back as a 400 that names the usual reason, a busy engine (429, 503) as a 503 with `Retry-After`, and
-any other engine error as a 502. The engine's own message is never passed on.
+any other engine error as a 502: a 404 too, which means the engine does not serve `MODEL_ID`. The engine's own message is never passed on.
 
 ## Boundary between gateway and model runtime
 
