@@ -330,9 +330,13 @@ def create_app(settings: Settings | None = None, transport=None):
     async def metrics():
         return Response(generate_latest(telemetry.registry), media_type="text/plain; version=0.0.4")
 
+    started = int(time.time())
+
     @app.get("/v1/models", dependencies=[Depends(authorize)])
     async def models():
-        return {"object": "list", "data": [{"id": settings.model, "object": "model"}]}
+        """The fields of OpenAI's Model object, all of them required there."""
+        model = {"id": settings.model, "object": "model", "created": started, "owned_by": "gateway"}
+        return {"object": "list", "data": [model]}
 
     @app.post("/v1/chat/completions")
     async def chat(body: ChatRequest, request: Request, key: str = Depends(authorize)):

@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from support import PAYLOAD, backend, chat, serve
+from support import HEADERS, MODEL, PAYLOAD, backend, chat, serve
 
 
 def sent(body, **changes):
@@ -85,3 +85,14 @@ def test_stream_options_without_stream_is_refused_here_with_the_reason():
         assert response.json()["error"]["code"] == "stream_options_without_stream"
     assert sent({**PAYLOAD, "stream_options": {"include_usage": True}})[1] is None
     assert sent({**PAYLOAD, "stream": True, "stream_options": {"include_usage": False}})[0] == 200
+
+
+def test_the_model_list_has_every_field_of_an_openai_model():
+    with serve() as c:
+        listed = c.get("/v1/models", headers=HEADERS).json()
+    assert listed["object"] == "list"
+    (model,) = listed["data"]
+    assert set(model) == {"id", "object", "created", "owned_by"}
+    assert (model["id"], model["object"]) == (MODEL, "model")
+    assert isinstance(model["created"], int) and model["created"] > 1_700_000_000
+    assert isinstance(model["owned_by"], str) and model["owned_by"]
