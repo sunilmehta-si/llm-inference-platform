@@ -97,8 +97,8 @@ switching are rejected, not ignored. `user` is accepted and not passed on. The e
 ## Configuration
 
 The gateway reads environment variables. `python -m gateway check` prints what is in force, without secrets,
-and a wrong value stops the start with one line that names the variable. In the Helm chart, set any of them
-under `gateway.env`.
+and a wrong value stops the start with one line that names the variable. In the Helm chart, set them
+under `gateway.env`, except those the chart has its own values for, such as `gateway.maxInflight`.
 
 | Variable | Default | Meaning |
 |---|---|---|

@@ -10,7 +10,8 @@ gateway:
   maxInflight: 4
   requestsPerMinute: 60
   requestTimeoutSeconds: 120
-  # Any other setting of the gateway by its variable (see .env.example), such as MAX_QUEUED: 8.
+  # Any other setting of the gateway by its variable (see .env.example), such as MAX_QUEUED: 8. The
+  # ones set above, keys included, are refused here.
   env: {}
   resources:
     requests: {cpu: 100m, memory: 128Mi}

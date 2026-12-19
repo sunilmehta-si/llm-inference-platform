@@ -74,6 +74,17 @@ def test_every_gateway_setting_can_be_set_and_is_one():
     assert set(got) <= {item.metadata["env"] for item in fields(Settings)}
 
 
+def test_gateway_env_cannot_set_what_the_chart_sets_itself():
+    template = (CHART / "templates/gateway.yaml").read_text()
+    own = set(re.findall(r"name: ([A-Z_]+)", template))
+    schema = json.loads((CHART / "values.schema.json").read_text())
+    names = schema["properties"]["gateway"]["properties"]["env"]["propertyNames"]
+    assert set(names["not"]["enum"]) == own
+    for name in ("MAX_INFLIGHT", "GATEWAY_API_KEY", "BACKEND_URL"):
+        run = helm("--set", "gateway.existingSecret=key", "--set", f"gateway.env.{name}=1")
+        assert run.returncode and "schema" in run.stderr, name
+
+
 def test_engine_limits_come_from_the_values():
     args = container(
         render(
