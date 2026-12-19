@@ -71,3 +71,15 @@ def test_the_example_file_sets_only_variables_the_gateway_reads():
     lines = (Path(__file__).resolve().parents[1] / ".env.example").read_text().splitlines()
     names = {line.lstrip("# ").split("=")[0] for line in lines if re.match(r"(# )?[A-Z_]+=", line)}
     assert names and names <= read, names - read
+
+
+def test_the_wait_for_a_slot_must_leave_time_to_answer(monkeypatch):
+    with pytest.raises(ValueError, match="QUEUE_TIMEOUT_SECONDS"):
+        from_env(monkeypatch, MAX_QUEUED="4", QUEUE_TIMEOUT_SECONDS="120")
+    with pytest.raises(ValueError, match="QUEUE_TIMEOUT_SECONDS"):
+        from_env(monkeypatch, MAX_QUEUED="4", REQUEST_TIMEOUT_SECONDS="3")
+    fits = from_env(monkeypatch, QUEUE_TIMEOUT_SECONDS="119", REQUEST_TIMEOUT_SECONDS="120")
+    assert fits.max_queued == 4
+    # without a line nobody waits, so the wait may be any length
+    monkeypatch.delenv("MAX_QUEUED")
+    assert from_env(monkeypatch, REQUEST_TIMEOUT_SECONDS="3").queue_timeout == 119

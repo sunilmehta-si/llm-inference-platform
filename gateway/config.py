@@ -51,6 +51,12 @@ class Settings:
                 continue
             if not (math.isfinite(value) and value > 0):
                 raise ValueError(f"{item.metadata['env']} must be a positive number, got {value}")
+        if self.max_queued and self.queue_timeout >= self.request_timeout:
+            # The wait counts towards the deadline: a request that waited it out had no time left.
+            raise ValueError(
+                "QUEUE_TIMEOUT_SECONDS must be shorter than REQUEST_TIMEOUT_SECONDS, "
+                "which counts the wait for a slot"
+            )
 
     @classmethod
     def from_env(cls):

@@ -110,7 +110,7 @@ under `gateway.env`.
 | `MAX_INFLIGHT` | `4` | Requests running at once |
 | `MAX_INFLIGHT_PER_KEY` | `0` | The same for one key; 0 is no limit of its own |
 | `MAX_QUEUED` | `0` | Requests that may wait for a slot; 0 refuses at once |
-| `QUEUE_TIMEOUT_SECONDS` | `5` | How long they may wait |
+| `QUEUE_TIMEOUT_SECONDS` | `5` | How long they may wait; shorter than the deadline, which counts the wait |
 | `REQUESTS_PER_MINUTE` | `60` | Per key |
 | `TOKENS_PER_MINUTE` | `0` | Per key, prompt and output together; 0 is no budget |
 | `REQUEST_TIMEOUT_SECONDS` | `120` | From a request's arrival to its last byte |
