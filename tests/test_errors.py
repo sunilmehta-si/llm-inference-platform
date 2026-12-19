@@ -2,7 +2,7 @@
 
 import httpx
 import pytest
-from support import PAYLOAD, chat, metric, serve
+from support import HEADERS, PAYLOAD, chat, metric, serve
 
 
 @pytest.mark.parametrize("body", ["[]", "3", '"text"', "null", '{"choices": 1}', '{"choices": {}}'])
@@ -75,3 +75,17 @@ def test_a_validation_error_names_the_field_and_never_repeats_the_prompt():
         response = chat(c, body)
         assert response.json()["error"]["param"] == "messages.0.role"
         assert "secret plans" not in response.text and "robot" not in response.text
+
+
+@pytest.mark.parametrize("raw", [b"{bad", b'{"model": "x",}'])
+def test_a_body_that_is_not_json_is_named_as_such(raw):
+    with serve() as c:
+        headers = {**HEADERS, "content-type": "application/json"}
+        response = c.post("/v1/chat/completions", content=raw, headers=headers)
+        error = response.json()["error"]
+        assert (response.status_code, error["code"], error["param"]) == (
+            422,
+            "invalid_json",
+            "body",
+        )
+        assert metric(c, 'llm_rejected_total{reason="invalid"}') == 1

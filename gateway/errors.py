@@ -32,6 +32,9 @@ async def http_error(request: Request, error: StarletteHTTPException) -> JSONRes
 async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
     """The first problem and where it is. The value is left out: it can be a prompt."""
     first = error.errors()[0]
+    if first["type"] == "json_invalid":  # its place is a character offset, not a field
+        content = body(422, "invalid_json", "The body is not valid JSON", "body")
+        return JSONResponse(content, 422)
     where = ".".join(str(part) for part in first["loc"][1:]) or "body"
     content = body(422, "invalid_request", f"{where}: {first['msg']}", where)
     return JSONResponse(content, 422)
