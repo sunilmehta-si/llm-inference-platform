@@ -4,6 +4,24 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Upgrading
+- The gateway profile of the chart needs `gateway.backendUrl`; it used to point at an engine Service that
+  profile does not create.
+- `gateway.env` refuses the variables the chart sets itself, such as `MAX_INFLIGHT`: use `gateway.maxInflight`.
+- With `MAX_QUEUED`, `QUEUE_TIMEOUT_SECONDS` must be shorter than `REQUEST_TIMEOUT_SECONDS`.
+- A 404 from the model server is now a 502 and counted as an error, not a 400 refusal.
+
+### Fixed
+- `make engine` stopped at once on macOS's own bash 3.2 unless `MODEL_REVISION` was set.
+- A client that hung up before a stream's usage was charged nothing against `TOKENS_PER_MINUTE`; a request that
+  ends without a token count is now charged its `max_tokens`.
+- A stream passed on the engine's own error message, and then ended with two errors and two `[DONE]`.
+- `stream_options` without `stream` was told its prompt did not fit the model's context.
+- A body that is not JSON was reported with a character offset as the field.
+- A bad `GATEWAY_PORT` was a traceback; `python -m gateway check` now prints the address too.
+- `/v1/models` lists `created` and `owned_by`.
+- `make key` creates `.env` 0600 from the start, and refuses an example without the key placeholder.
+
 ## [0.3.0] - 2026-12-16
 
 A key per client, limits for each, errors that say what went wrong, and a chart that is installed and used in CI
