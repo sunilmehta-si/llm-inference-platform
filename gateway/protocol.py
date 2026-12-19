@@ -32,13 +32,14 @@ class StreamMonitor:
         self.held = 0
         self.has_content = False
         self.done = False
+        self.passed_done = False  # the [DONE] event was in what feed or finish returned
         self.failed = False
         self.prompt_tokens = 0
         self.completion_tokens = 0
 
     def feed(self, chunk: bytes) -> bytes:
         """Take the next bytes of the stream; return the events they complete, unchanged."""
-        out = []
+        out, ends = [], False
         *lines, self.buffer = (self.buffer + chunk).split(b"\n")
         for line in lines:
             self.event.append(line + b"\n")
@@ -48,9 +49,11 @@ class StreamMonitor:
             elif not line.strip():
                 if not self.drop:
                     out += self.event
+                    ends = ends or any(part[5:].strip() == b"[DONE]" for part in self.event)
                 self.event, self.held, self.drop = [], 0, False
         if self.held + len(self.buffer) > self.LIMIT:
             raise ValueError("Upstream SSE event exceeded limit")
+        self.passed_done = self.passed_done or ends
         return b"".join(out)
 
     def finish(self) -> bytes:

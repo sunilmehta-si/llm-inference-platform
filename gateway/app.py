@@ -435,8 +435,9 @@ def create_app(settings: Settings | None = None, transport=None):
                     call.outcome = "success"
                 except (httpx.HTTPError, TimeoutError, ValueError) as error:
                     call.failed(error)
-                    yield STREAM_FAILED
-                    yield b"data: [DONE]\n\n"
+                    if not monitor.passed_done:  # after [DONE] a client reads nothing more
+                        yield STREAM_FAILED
+                        yield b"data: [DONE]\n\n"
                 finally:
                     call.prompt_tokens = monitor.prompt_tokens
                     call.completion_tokens = monitor.completion_tokens

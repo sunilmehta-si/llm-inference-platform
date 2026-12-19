@@ -75,3 +75,19 @@ def test_an_event_with_both_text_and_usage_is_never_dropped():
     both = event({"choices": [{"delta": {"content": "x"}}], "usage": {"completion_tokens": 1}})
     with serve(lambda r: sse(both, DONE)) as c:
         assert '"content": "x"' in chat(c, STREAM).text
+
+
+def test_a_stream_the_backend_ends_with_an_error_has_one_done_and_counts_as_failed():
+    failure = event({"error": {"message": "engine died", "code": 500}})
+    with serve(lambda r: sse(ROLE, HELLO, failure, DONE)) as c:
+        got = events(chat(c, STREAM).text)
+        assert got.count("[DONE]") == 1 and got[-1] == "[DONE]"
+        assert json.loads(got[-2])["error"]["message"] == "engine died"
+        assert metric(c, 'llm_requests_total{outcome="error"}') == 1
+
+
+def test_a_done_that_never_reached_the_client_is_still_sent():
+    # [DONE] and a broken event in one chunk: the chunk fails, so none of it was passed on.
+    with serve(lambda r: sse(HELLO, DONE + b"data: {broken\n\n")) as c:
+        got = events(chat(c, STREAM).text)
+        assert got[-1] == "[DONE]" and "Backend stream failed" in got[-2]
