@@ -58,8 +58,17 @@ class Keys:
         self.looked, self.seen = clock(), self.signature()
         self.digests = self.load()
 
+    def read(self) -> str:
+        """The file's text. An error names the variable, as every other bad setting does."""
+        try:
+            return Path(self.path).read_text(encoding="utf-8")
+        except OSError as error:
+            raise ValueError(f"API_KEYS_FILE {self.path}: {error.strerror or error}") from None
+        except UnicodeDecodeError:
+            raise ValueError(f"API_KEYS_FILE {self.path}: not UTF-8 text") from None
+
     def load(self) -> dict[str, bytes]:
-        found = parse(Path(self.path).read_text(), "API_KEYS_FILE") if self.path else {}
+        found = parse(self.read(), "API_KEYS_FILE") if self.path else {}
         if self.single:
             if DEFAULT in found:
                 raise ValueError(f"{DEFAULT} in API_KEYS_FILE is the name of GATEWAY_API_KEY")

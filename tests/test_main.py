@@ -36,7 +36,8 @@ def test_check_prints_every_setting_and_no_secret():
     [
         ({}, "gateway: Set GATEWAY_API_KEY or API_KEYS_FILE"),
         ({"GATEWAY_API_KEY": KEY, "MAX_INFLIGHT": "x"}, "gateway: MAX_INFLIGHT must be a whole"),
-        ({"API_KEYS_FILE": "/no/such/file"}, "/no/such/file"),
+        ({"API_KEYS_FILE": "/no/such/file"}, "gateway: API_KEYS_FILE /no/such/file: No such file"),
+        ({"API_KEYS_FILE": "/"}, "gateway: API_KEYS_FILE /: Is a directory"),
         ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "http"}, "gateway: GATEWAY_PORT must be a port"),
         ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "70000"}, "gateway: GATEWAY_PORT must be a port"),
         ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "0"}, "gateway: GATEWAY_PORT must be a port"),

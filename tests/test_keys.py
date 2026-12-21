@@ -42,6 +42,15 @@ def test_a_bad_file_says_which_line_without_showing_it(text, problem):
     assert A not in str(caught.value) and "short" not in str(caught.value)
 
 
+def test_a_file_that_cannot_be_read_names_the_variable(tmp_path):
+    path = tmp_path / "keys"
+    path.write_bytes(b"shop:\xff" + A.encode())
+    with pytest.raises(ValueError, match="API_KEYS_FILE .*: not UTF-8 text"):
+        Keys("", str(path))
+    with pytest.raises(ValueError, match="API_KEYS_FILE .*: No such file"):
+        Keys("", str(tmp_path / "gone"))
+
+
 def test_the_gateway_takes_a_file_alone(tmp_path):
     path = tmp_path / "keys"
     path.write_text(f"shop:{A}")
