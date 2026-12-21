@@ -34,6 +34,9 @@ def from_env(monkeypatch, **env):
         ("BACKEND_URL", "http://[::1"),
         ("MODEL_ID", " "),
         ("BACKEND_API_KEY", "key\n"),
+        ("GATEWAY_API_KEY", KEY + "\n"),
+        ("GATEWAY_API_KEY", " " + KEY),
+        ("GATEWAY_API_KEY", KEY + "\u00e9"),
         ("BACKEND_API_KEY", "k\u00e9y"),
     ],
 )
