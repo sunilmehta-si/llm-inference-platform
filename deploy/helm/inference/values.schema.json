@@ -9,8 +9,8 @@
       "additionalProperties": false,
       "properties": {
         "image": {"type": "string", "minLength": 1},
-        "existingSecret": {"type": "string"},
-        "apiKeysSecret": {"type": "string"},
+        "existingSecret": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"},
+        "apiKeysSecret": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"},
         "backendUrl": {"type": "string", "pattern": "^(https?://[^/@]+)?$"},
         "model": {"type": "string", "minLength": 1},
         "maxInflight": {"type": "integer", "minimum": 1},
@@ -20,7 +20,7 @@
           "type": "object",
           "propertyNames": {
             "pattern": "^[A-Z_]+$",
-            "not": {"enum": ["API_KEYS_FILE", "BACKEND_API_KEY", "BACKEND_URL", "GATEWAY_API_KEY", "MAX_INFLIGHT", "MODEL_ID", "REQUESTS_PER_MINUTE", "REQUEST_TIMEOUT_SECONDS"]}
+            "not": {"enum": ["API_KEYS_FILE", "BACKEND_API_KEY", "BACKEND_URL", "GATEWAY_API_KEY", "GATEWAY_HOST", "GATEWAY_PORT", "MAX_INFLIGHT", "MODEL_ID", "REQUESTS_PER_MINUTE", "REQUEST_TIMEOUT_SECONDS"]}
           },
           "additionalProperties": {"type": ["string", "number"]}
         },
@@ -35,8 +35,8 @@
         "image": {"type": "string", "minLength": 1},
         "model": {"type": "string", "minLength": 1},
         "revision": {"type": "string"},
-        "apiKeySecret": {"type": "string"},
-        "huggingFaceSecret": {"type": "string"},
+        "apiKeySecret": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"},
+        "huggingFaceSecret": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"},
         "networkPolicy": {"type": "boolean"},
         "metricsFrom": {"type": "array", "items": {"type": "object"}},
         "maxModelLen": {"type": "integer", "minimum": 1},

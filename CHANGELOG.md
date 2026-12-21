@@ -10,6 +10,12 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - `gateway.env` refuses the variables the chart sets itself, such as `MAX_INFLIGHT`: use `gateway.maxInflight`.
 - With `MAX_QUEUED`, `QUEUE_TIMEOUT_SECONDS` must be shorter than `REQUEST_TIMEOUT_SECONDS`.
 - A 404 from the model server is now a 502 and counted as an error, not a 400 refusal.
+- A start stops, naming the variable, on a `GATEWAY_API_KEY` or `MODEL_ID` with a space or line ending around it
+  (a Secret made from an echo'd file, a `.env` with Windows line endings), an empty `GATEWAY_HOST`, a key in
+  `API_KEYS_FILE` outside printable ASCII, and a `BACKEND_URL` whose port is no port.
+- Chart: with its own engine, `gateway.model` must be `engine.model` unless `engine.extraArgs` gives a
+  `--served-model-name`. `GATEWAY_HOST` and `GATEWAY_PORT` are set by the chart and refused in `gateway.env`.
+  A Secret name must be a DNS-1123 name.
 
 ### Fixed
 - `make engine` stopped at once on macOS's own bash 3.2 unless `MODEL_REVISION` was set.
@@ -21,6 +27,13 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - A bad `GATEWAY_PORT` was a traceback; `python -m gateway check` now prints the address too.
 - `/v1/models` lists `created` and `owned_by`.
 - `make key` creates `.env` 0600 from the start, and refuses an example without the key placeholder.
+- An empty `GATEWAY_HOST` listened on every interface, where the default keeps the gateway on loopback.
+- `GATEWAY_API_KEY` with a trailing newline made every request a 401 without saying why.
+- Chart: a number of a million or more in a values file reached the pod as `1e+06`, and the gateway stopped at
+  start; a Secret named `0123`, `true` or `null` was not a name to the API server; `gateway.env.GATEWAY_PORT`
+  moved the gateway off its probes' port; setting only `engine.model` gave a gateway that was never ready.
+- An `API_KEYS_FILE` that was missing or not UTF-8 stopped the start with Python's words, not the variable's name.
+- The benchmark left requests whose tokens all arrived at once out of its time-per-token percentiles.
 
 ## [0.3.0] - 2026-12-16
 

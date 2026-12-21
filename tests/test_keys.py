@@ -30,6 +30,8 @@ def test_a_file_of_named_keys(tmp_path):
         (A, "line 1: expected name:key"),
         (f"Shop:{A}", "line 1: expected name:key"),
         (f"shop:{A}\nsearch:short", "line 2: the key must have"),
+        (f"shop:{A}\nsearch:{B}\u00e9", "line 2: the key must be printable ASCII"),
+        (f"shop:{A}\nsearch:{B}\x00", "line 2: the key must be printable ASCII"),
         (f"shop:{A}\nshop:{B}", "line 2: shop is there twice"),
         (f"shop:{A}\nsearch:{A}", "line 2: search has another"),
     ],
@@ -38,6 +40,15 @@ def test_a_bad_file_says_which_line_without_showing_it(text, problem):
     with pytest.raises(ValueError, match=problem) as caught:
         parse(text, "file")
     assert A not in str(caught.value) and "short" not in str(caught.value)
+
+
+def test_a_file_that_cannot_be_read_names_the_variable(tmp_path):
+    path = tmp_path / "keys"
+    path.write_bytes(b"shop:\xff" + A.encode())
+    with pytest.raises(ValueError, match="API_KEYS_FILE .*: not UTF-8 text"):
+        Keys("", str(path))
+    with pytest.raises(ValueError, match="API_KEYS_FILE .*: No such file"):
+        Keys("", str(tmp_path / "gone"))
 
 
 def test_the_gateway_takes_a_file_alone(tmp_path):

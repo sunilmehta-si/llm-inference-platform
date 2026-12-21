@@ -40,9 +40,9 @@ spec:
             - --port
             - "8001"
             - --max-model-len
-            - {{ .Values.engine.maxModelLen | quote }}
+            - {{ include "inference.number" .Values.engine.maxModelLen | quote }}
             - --max-num-seqs
-            - {{ .Values.engine.maxNumSeqs | quote }}
+            - {{ include "inference.number" .Values.engine.maxNumSeqs | quote }}
             {{- if .Values.engine.revision }}
             - --revision
             - {{ .Values.engine.revision | quote }}
@@ -55,11 +55,11 @@ spec:
             - {name: HF_HOME, value: /models}
             {{- if .Values.engine.apiKeySecret }}
             - name: VLLM_API_KEY
-              valueFrom: {secretKeyRef: {name: {{ .Values.engine.apiKeySecret }}, key: VLLM_API_KEY}}
+              valueFrom: {secretKeyRef: {name: {{ .Values.engine.apiKeySecret | quote }}, key: VLLM_API_KEY}}
             {{- end }}
             {{- if .Values.engine.huggingFaceSecret }}
             - name: HF_TOKEN
-              valueFrom: {secretKeyRef: {name: {{ .Values.engine.huggingFaceSecret }}, key: HF_TOKEN}}
+              valueFrom: {secretKeyRef: {name: {{ .Values.engine.huggingFaceSecret | quote }}, key: HF_TOKEN}}
             {{- end }}
           resources:
             {{- toYaml .Values.engine.resources | nindent 12 }}

@@ -99,6 +99,35 @@ async def one(client, args, index):
     return record
 
 
+def summarize(records, elapsed):
+    successful = [record for record in records if record["success"]]
+    durations = [record["duration_seconds"] for record in successful]
+    first_tokens = [record["ttft_seconds"] for record in successful]
+    counts = [record["completion_tokens"] for record in successful]
+    # A pace of 0 is a measurement: every token reached the client at once, as behind a proxy that
+    # buffers the stream. Only a pace that could not be measured (one token, no usage) is left out.
+    paces = [r["seconds_per_output_token"] for r in successful]
+    paces = [pace for pace in paces if pace is not None]
+    all_usage = bool(counts) and all(count is not None for count in counts)
+    return {
+        "successful_requests": len(successful),
+        "failed_requests": len(records) - len(successful),
+        "wall_seconds": elapsed,
+        "latency_p50_seconds": percentile(durations, 0.5),
+        "latency_p95_seconds": percentile(durations, 0.95),
+        "ttft_p50_seconds": percentile(first_tokens, 0.5),
+        "ttft_p95_seconds": percentile(first_tokens, 0.95),
+        "seconds_per_output_token_p50": percentile(paces, 0.5),
+        "seconds_per_output_token_p95": percentile(paces, 0.95),
+        "aggregate_output_tokens_per_second": sum(counts) / elapsed if all_usage else None,
+        "mean_end_to_end_tokens_per_second": statistics.mean(
+            [record["end_to_end_tokens_per_second"] for record in successful]
+        )
+        if all_usage
+        else None,
+    }
+
+
 async def run(args):
     key = os.environ.get("GATEWAY_API_KEY")
     if not key:
@@ -135,11 +164,6 @@ async def run(args):
             await asyncio.gather(*(worker() for _ in range(args.concurrency)))
         elapsed = time.perf_counter() - start
     successful = [record for record in records if record["success"]]
-    durations = [record["duration_seconds"] for record in successful]
-    first_tokens = [record["ttft_seconds"] for record in successful]
-    counts = [record["completion_tokens"] for record in successful]
-    paces = [r["seconds_per_output_token"] for r in successful if r["seconds_per_output_token"]]
-    all_usage = bool(counts) and all(count is not None for count in counts)
     result = {
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "backend": args.backend,
@@ -156,23 +180,7 @@ async def run(args):
             "temperature": 0,
             "prompt_set": "devops-short-v1",
         },
-        "summary": {
-            "successful_requests": len(successful),
-            "failed_requests": len(records) - len(successful),
-            "wall_seconds": elapsed,
-            "latency_p50_seconds": percentile(durations, 0.5),
-            "latency_p95_seconds": percentile(durations, 0.95),
-            "ttft_p50_seconds": percentile(first_tokens, 0.5),
-            "ttft_p95_seconds": percentile(first_tokens, 0.95),
-            "seconds_per_output_token_p50": percentile(paces, 0.5),
-            "seconds_per_output_token_p95": percentile(paces, 0.95),
-            "aggregate_output_tokens_per_second": sum(counts) / elapsed if all_usage else None,
-            "mean_end_to_end_tokens_per_second": statistics.mean(
-                [record["end_to_end_tokens_per_second"] for record in successful]
-            )
-            if all_usage
-            else None,
-        },
+        "summary": summarize(records, elapsed),
         "limitations": [
             "Small synthetic workload; percentiles are descriptive, not capacity guarantees.",
             "Timing includes gateway/network/queueing; token counts come from backend usage only.",

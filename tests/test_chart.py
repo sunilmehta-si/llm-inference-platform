@@ -14,6 +14,7 @@ from gateway.config import Settings
 
 CHART = Path(__file__).resolve().parents[1] / "deploy/helm/inference"
 ENGINE = "http://vllm.models:8000"  # an engine outside the chart, for the gateway profile
+ADDRESS = {"GATEWAY_HOST", "GATEWAY_PORT"}  # read by python -m gateway, outside Settings
 pytestmark = pytest.mark.skipif(not shutil.which("helm"), reason="helm is not installed")
 
 
@@ -22,12 +23,16 @@ def helm(*arguments):
     return subprocess.run(command, capture_output=True, text=True)
 
 
-def render(*values, nvidia=False):
-    """The chart's objects by (kind, name without the release prefix)."""
+def render(*values, nvidia=False, file=None):
+    """The chart's objects by (kind, name without the release prefix).
+
+    A values file comes before the --set values, which win; it then names the gateway's Secret.
+    """
     profile = ["-f", str(CHART / "values-nvidia.yaml")] if nvidia else []
-    given = ("gateway.existingSecret=key", *([] if nvidia else [f"gateway.backendUrl={ENGINE}"]))
+    key = [] if file else ["gateway.existingSecret=key"]
+    given = (*key, *([] if nvidia else [f"gateway.backendUrl={ENGINE}"]))
     sets = [part for value in (*given, *values) for part in ("--set", value)]
-    run = helm(*profile, *sets)
+    run = helm(*profile, *(["-f", str(file)] if file else []), *sets)
     assert run.returncode == 0, run.stderr
     objects = [document for document in yaml.safe_load_all(run.stdout) if document]
     return {(o["kind"], o["metadata"]["name"].removeprefix("inference-")): o for o in objects}
@@ -71,7 +76,7 @@ def env(objects, name="gateway"):
 def test_every_gateway_setting_can_be_set_and_is_one():
     got = env(render("gateway.env.MAX_QUEUED=8", "gateway.requestTimeoutSeconds=30"))
     assert (got["MAX_QUEUED"], got["REQUEST_TIMEOUT_SECONDS"]) == ("8", "30")
-    assert set(got) <= {item.metadata["env"] for item in fields(Settings)}
+    assert set(got) <= {item.metadata["env"] for item in fields(Settings)} | ADDRESS
 
 
 def test_gateway_env_cannot_set_what_the_chart_sets_itself():
@@ -80,9 +85,65 @@ def test_gateway_env_cannot_set_what_the_chart_sets_itself():
     schema = json.loads((CHART / "values.schema.json").read_text())
     names = schema["properties"]["gateway"]["properties"]["env"]["propertyNames"]
     assert set(names["not"]["enum"]) == own
-    for name in ("MAX_INFLIGHT", "GATEWAY_API_KEY", "BACKEND_URL"):
+    for name in ("MAX_INFLIGHT", "GATEWAY_API_KEY", "BACKEND_URL", *ADDRESS):
         run = helm("--set", "gateway.existingSecret=key", "--set", f"gateway.env.{name}=1")
         assert run.returncode and "schema" in run.stderr, name
+
+
+def test_a_large_number_in_a_values_file_reaches_the_pod_as_a_number(tmp_path):
+    values = tmp_path / "values.yaml"
+    values.write_text(
+        "gateway:\n  existingSecret: key\n  maxInflight: 1000000\n  requestsPerMinute: 10000000\n"
+        "  requestTimeoutSeconds: 1200000\n"
+        "  env: {MAX_BODY_BYTES: 1048576, QUEUE_TIMEOUT_SECONDS: 2.5, MAX_QUEUED: '8'}\n"
+        "engine:\n  maxModelLen: 1048576\n  maxNumSeqs: 4\n"
+    )
+    objects = render(nvidia=True, file=values)
+    got = env(objects)
+    assert got["MAX_INFLIGHT"] == "1000000" and got["REQUESTS_PER_MINUTE"] == "10000000"
+    assert got["REQUEST_TIMEOUT_SECONDS"] == "1200000" and got["MAX_BODY_BYTES"] == "1048576"
+    assert (got["QUEUE_TIMEOUT_SECONDS"], got["MAX_QUEUED"]) == ("2.5", "8")
+    args = container(objects, "engine")["args"]
+    assert (flag(args, "--max-model-len"), flag(args, "--max-num-seqs")) == ("1048576", "4")
+    names = {item.metadata["env"]: item.type for item in fields(Settings)}
+    for name, value in got.items():
+        if names.get(name) in (int, float):
+            names[name](value)  # what Settings.from_env does with it
+
+
+def test_the_gateway_listens_where_its_port_probes_and_service_look():
+    objects = render()
+    gateway = container(objects, "gateway")
+    port = gateway["ports"][0]["containerPort"]
+    assert env(objects)["GATEWAY_PORT"] == str(port) and env(objects)["GATEWAY_HOST"] == "0.0.0.0"
+    for probe in ("readinessProbe", "livenessProbe"):
+        assert gateway[probe]["httpGet"]["port"] == port
+    assert objects["Service", "gateway"]["spec"]["ports"][0]["targetPort"] == port
+
+
+def test_the_gateway_asks_for_the_model_the_engine_serves():
+    # vLLM serves a model under the name it was given, unless --served-model-name says otherwise.
+    model = "meta-llama/Llama-3.1-8B-Instruct"
+    refused = helm(
+        "-f",
+        str(CHART / "values-nvidia.yaml"),
+        "--set",
+        "gateway.existingSecret=key",
+        "--set",
+        f"engine.model={model}",
+    )
+    assert refused.returncode and "gateway.model must be engine.model" in refused.stderr
+    both = render(f"engine.model={model}", f"gateway.model={model}", nvidia=True)
+    assert env(both)["MODEL_ID"] == container(both, "engine")["args"][0] == model
+    named = render(
+        f"engine.model={model}",
+        "gateway.model=llama",
+        "engine.extraArgs={--served-model-name,llama}",
+        nvidia=True,
+    )
+    assert env(named)["MODEL_ID"] == "llama"
+    outside = render("gateway.model=anything")  # an engine of its own: the gateway cannot know
+    assert env(outside)["MODEL_ID"] == "anything"
 
 
 def test_engine_limits_come_from_the_values():
@@ -134,6 +195,25 @@ def test_the_engine_and_the_gateway_share_the_engines_key():
         assert not {"VLLM_API_KEY", "BACKEND_API_KEY", "HF_TOKEN"} & set(
             env(render(nvidia=True), name)
         )
+
+
+def test_a_secret_name_is_a_name_whatever_yaml_would_make_of_it(tmp_path):
+    values = tmp_path / "values.yaml"
+    names = {"existingSecret": "0123", "apiKeysSecret": "true", "apiKeySecret": "null"}
+    values.write_text(
+        f"gateway: {{existingSecret: '{names['existingSecret']}', "
+        f"apiKeysSecret: '{names['apiKeysSecret']}'}}\n"
+        f"engine: {{apiKeySecret: '{names['apiKeySecret']}', huggingFaceSecret: '1e3'}}\n"
+    )
+    objects = render(nvidia=True, file=values)
+    assert secret_of(objects, "gateway", "GATEWAY_API_KEY")["name"] == "0123"  # not 83, octal
+    assert pod(objects, "gateway")["volumes"][0]["secret"]["secretName"] == "true"
+    assert secret_of(objects, "gateway", "BACKEND_API_KEY")["name"] == "null"
+    assert secret_of(objects, "engine", "VLLM_API_KEY")["name"] == "null"
+    assert secret_of(objects, "engine", "HF_TOKEN")["name"] == "1e3"
+    for value in ("gateway.existingSecret=Keys", "engine.apiKeySecret=a_b"):
+        run = helm("--set", "gateway.existingSecret=key", "--set", value)
+        assert run.returncode and "schema" in run.stderr, value
 
 
 def test_only_the_gateway_reaches_the_engine():
