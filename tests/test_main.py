@@ -41,6 +41,8 @@ def test_check_prints_every_setting_and_no_secret():
         ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "http"}, "gateway: GATEWAY_PORT must be a port"),
         ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "70000"}, "gateway: GATEWAY_PORT must be a port"),
         ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "0"}, "gateway: GATEWAY_PORT must be a port"),
+        ({"GATEWAY_API_KEY": KEY, "GATEWAY_HOST": ""}, "gateway: GATEWAY_HOST is empty"),
+        ({"GATEWAY_API_KEY": KEY, "GATEWAY_HOST": " "}, "gateway: GATEWAY_HOST is empty"),
     ],
 )
 def test_a_bad_setting_is_one_line_not_a_traceback(env, problem):

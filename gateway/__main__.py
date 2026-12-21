@@ -17,6 +17,10 @@ def address() -> tuple[str, int]:
     """Where to listen: GATEWAY_HOST and GATEWAY_PORT, outside Settings as uvicorn's own."""
     host = os.environ.get("GATEWAY_HOST", "127.0.0.1")
     port = os.environ.get("GATEWAY_PORT", "8000")
+    if not host.strip():
+        # asyncio reads an empty host as every interface: a GATEWAY_HOST= line left empty would put
+        # the gateway on the network where the default keeps it on loopback.
+        raise ValueError("GATEWAY_HOST is empty; to listen on every interface, set it to 0.0.0.0")
     if not (port.isascii() and port.isdigit() and 0 < int(port) < 65536):
         raise ValueError(f"GATEWAY_PORT must be a port number from 1 to 65535, got {port!r}")
     return host, int(port)
