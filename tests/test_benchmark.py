@@ -9,7 +9,7 @@ import pytest
 from support import KEY, MODEL
 from test_server import running
 
-from scripts.benchmark import arrivals, per_token, percentile
+from scripts.benchmark import arrivals, per_token, percentile, summarize
 
 
 def benchmark(url, output, *arguments):
@@ -36,6 +36,24 @@ def test_arrivals_have_the_rate_asked_for_and_repeat_with_the_seed():
 def test_the_pace_needs_two_tokens():
     assert per_token(1.0, 3.0, 11) == 0.2
     assert per_token(1.0, 3.0, 1) is None and per_token(1.0, 3.0, None) is None
+
+
+def test_a_stream_that_arrived_at_once_counts_as_a_pace_of_zero():
+    def record(pace, tokens=10):
+        return {
+            "success": True,
+            "duration_seconds": 1.0,
+            "ttft_seconds": 1.0,
+            "completion_tokens": tokens,
+            "seconds_per_output_token": pace,
+            "end_to_end_tokens_per_second": tokens,
+        }
+
+    # Two of three were buffered on the way and arrived whole; the third streamed.
+    summary = summarize([record(0.0), record(0.0), record(0.03)], elapsed=1.0)
+    assert summary["seconds_per_output_token_p50"] == 0.0
+    one_token = summarize([record(None, tokens=1), record(0.03)], elapsed=1.0)
+    assert one_token["seconds_per_output_token_p50"] == 0.03
 
 
 def test_a_closed_loop_run_measures_the_pace_of_the_engine(tmp_path):
