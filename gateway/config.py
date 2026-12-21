@@ -35,9 +35,15 @@ class Settings:
             raise ValueError("Set GATEWAY_API_KEY or API_KEYS_FILE")
         if self.api_key and (len(self.api_key) < 24 or self.api_key.startswith("replace-with-")):
             raise ValueError("GATEWAY_API_KEY must contain at least 24 characters")
-        url = urlparse(self.backend_url)
+        try:
+            url = urlparse(self.backend_url)
+            port = url.port  # read only when asked for: a bad port fails here, not at a request
+        except ValueError as error:
+            raise ValueError(f"BACKEND_URL is not a URL: {error}") from None
         if url.scheme not in {"http", "https"} or not url.hostname or url.username:
             raise ValueError("BACKEND_URL must be an HTTP(S) URL without credentials")
+        if port == 0:
+            raise ValueError("BACKEND_URL must name a port from 1 to 65535, or none")
         if url.path not in {"", "/"} or url.query or url.fragment:
             raise ValueError("BACKEND_URL must be an origin without a path, query, or fragment")
         key = self.backend_api_key
