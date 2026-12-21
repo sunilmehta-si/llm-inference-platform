@@ -50,7 +50,9 @@ download/load weights, so the startup probe allows a long initialization window.
 
 For an existing backend, omit `values-nvidia.yaml` and set `gateway.backendUrl` and
 `gateway.model` to match it; without either, the install stops and says so. With the chart's own
-engine, the gateway finds it by the release name.
+engine, the gateway finds it by the release name. To serve another model there, set `engine.model`
+and `gateway.model` alike: vLLM serves a model under the name it was given, so the install stops if
+they differ, unless `engine.extraArgs` gives a `--served-model-name`.
 
 ## Scope
 

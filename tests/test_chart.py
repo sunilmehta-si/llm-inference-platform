@@ -121,6 +121,31 @@ def test_the_gateway_listens_where_its_port_probes_and_service_look():
     assert objects["Service", "gateway"]["spec"]["ports"][0]["targetPort"] == port
 
 
+def test_the_gateway_asks_for_the_model_the_engine_serves():
+    # vLLM serves a model under the name it was given, unless --served-model-name says otherwise.
+    model = "meta-llama/Llama-3.1-8B-Instruct"
+    refused = helm(
+        "-f",
+        str(CHART / "values-nvidia.yaml"),
+        "--set",
+        "gateway.existingSecret=key",
+        "--set",
+        f"engine.model={model}",
+    )
+    assert refused.returncode and "gateway.model must be engine.model" in refused.stderr
+    both = render(f"engine.model={model}", f"gateway.model={model}", nvidia=True)
+    assert env(both)["MODEL_ID"] == container(both, "engine")["args"][0] == model
+    named = render(
+        f"engine.model={model}",
+        "gateway.model=llama",
+        "engine.extraArgs={--served-model-name,llama}",
+        nvidia=True,
+    )
+    assert env(named)["MODEL_ID"] == "llama"
+    outside = render("gateway.model=anything")  # an engine of its own: the gateway cannot know
+    assert env(outside)["MODEL_ID"] == "anything"
+
+
 def test_engine_limits_come_from_the_values():
     args = container(
         render(

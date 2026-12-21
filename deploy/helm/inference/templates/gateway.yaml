@@ -34,6 +34,13 @@ spec:
             {{- if .Values.gateway.apiKeysSecret }}
             - {name: API_KEYS_FILE, value: /etc/gateway/api-keys}
             {{- end }}
+            {{- $named := false }}
+            {{- range .Values.engine.extraArgs }}
+            {{- if hasPrefix "--served-model-name" . }}{{ $named = true }}{{ end }}
+            {{- end }}
+            {{- if and .Values.engine.enabled (ne .Values.gateway.model .Values.engine.model) (not $named) }}
+            {{- fail "gateway.model must be engine.model, the name the engine serves it under, unless engine.extraArgs gives a --served-model-name" }}
+            {{- end }}
             {{- if not (or .Values.engine.enabled .Values.gateway.backendUrl) }}
             {{- fail "Set gateway.backendUrl to the engine to use, or engine.enabled=true for this chart's own" }}
             {{- end }}
