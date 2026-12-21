@@ -22,6 +22,9 @@ spec:
             preStop:
               exec: {command: [sleep, "5"]}
           env:
+            # Where the container port, the probes and the Service expect it; the image's own default.
+            - {name: GATEWAY_HOST, value: "0.0.0.0"}
+            - {name: GATEWAY_PORT, value: "8000"}
             {{- if .Values.gateway.existingSecret }}
             - name: GATEWAY_API_KEY
               valueFrom: {secretKeyRef: {name: {{ .Values.gateway.existingSecret | quote }}, key: GATEWAY_API_KEY}}

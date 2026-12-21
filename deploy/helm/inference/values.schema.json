@@ -20,7 +20,7 @@
           "type": "object",
           "propertyNames": {
             "pattern": "^[A-Z_]+$",
-            "not": {"enum": ["API_KEYS_FILE", "BACKEND_API_KEY", "BACKEND_URL", "GATEWAY_API_KEY", "MAX_INFLIGHT", "MODEL_ID", "REQUESTS_PER_MINUTE", "REQUEST_TIMEOUT_SECONDS"]}
+            "not": {"enum": ["API_KEYS_FILE", "BACKEND_API_KEY", "BACKEND_URL", "GATEWAY_API_KEY", "GATEWAY_HOST", "GATEWAY_PORT", "MAX_INFLIGHT", "MODEL_ID", "REQUESTS_PER_MINUTE", "REQUEST_TIMEOUT_SECONDS"]}
           },
           "additionalProperties": {"type": ["string", "number"]}
         },

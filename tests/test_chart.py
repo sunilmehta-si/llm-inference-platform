@@ -14,6 +14,7 @@ from gateway.config import Settings
 
 CHART = Path(__file__).resolve().parents[1] / "deploy/helm/inference"
 ENGINE = "http://vllm.models:8000"  # an engine outside the chart, for the gateway profile
+ADDRESS = {"GATEWAY_HOST", "GATEWAY_PORT"}  # read by python -m gateway, outside Settings
 pytestmark = pytest.mark.skipif(not shutil.which("helm"), reason="helm is not installed")
 
 
@@ -75,7 +76,7 @@ def env(objects, name="gateway"):
 def test_every_gateway_setting_can_be_set_and_is_one():
     got = env(render("gateway.env.MAX_QUEUED=8", "gateway.requestTimeoutSeconds=30"))
     assert (got["MAX_QUEUED"], got["REQUEST_TIMEOUT_SECONDS"]) == ("8", "30")
-    assert set(got) <= {item.metadata["env"] for item in fields(Settings)}
+    assert set(got) <= {item.metadata["env"] for item in fields(Settings)} | ADDRESS
 
 
 def test_gateway_env_cannot_set_what_the_chart_sets_itself():
@@ -84,7 +85,7 @@ def test_gateway_env_cannot_set_what_the_chart_sets_itself():
     schema = json.loads((CHART / "values.schema.json").read_text())
     names = schema["properties"]["gateway"]["properties"]["env"]["propertyNames"]
     assert set(names["not"]["enum"]) == own
-    for name in ("MAX_INFLIGHT", "GATEWAY_API_KEY", "BACKEND_URL"):
+    for name in ("MAX_INFLIGHT", "GATEWAY_API_KEY", "BACKEND_URL", *ADDRESS):
         run = helm("--set", "gateway.existingSecret=key", "--set", f"gateway.env.{name}=1")
         assert run.returncode and "schema" in run.stderr, name
 
@@ -108,6 +109,16 @@ def test_a_large_number_in_a_values_file_reaches_the_pod_as_a_number(tmp_path):
     for name, value in got.items():
         if names.get(name) in (int, float):
             names[name](value)  # what Settings.from_env does with it
+
+
+def test_the_gateway_listens_where_its_port_probes_and_service_look():
+    objects = render()
+    gateway = container(objects, "gateway")
+    port = gateway["ports"][0]["containerPort"]
+    assert env(objects)["GATEWAY_PORT"] == str(port) and env(objects)["GATEWAY_HOST"] == "0.0.0.0"
+    for probe in ("readinessProbe", "livenessProbe"):
+        assert gateway[probe]["httpGet"]["port"] == port
+    assert objects["Service", "gateway"]["spec"]["ports"][0]["targetPort"] == port
 
 
 def test_engine_limits_come_from_the_values():
