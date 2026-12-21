@@ -30,6 +30,8 @@ def test_a_file_of_named_keys(tmp_path):
         (A, "line 1: expected name:key"),
         (f"Shop:{A}", "line 1: expected name:key"),
         (f"shop:{A}\nsearch:short", "line 2: the key must have"),
+        (f"shop:{A}\nsearch:{B}\u00e9", "line 2: the key must be printable ASCII"),
+        (f"shop:{A}\nsearch:{B}\x00", "line 2: the key must be printable ASCII"),
         (f"shop:{A}\nshop:{B}", "line 2: shop is there twice"),
         (f"shop:{A}\nsearch:{A}", "line 2: search has another"),
     ],

@@ -12,6 +12,8 @@ import re
 import time
 from pathlib import Path
 
+from gateway.config import sendable
+
 logger = logging.getLogger("gateway")
 
 DEFAULT = "default"
@@ -34,6 +36,9 @@ def parse(text: str, source: str) -> dict[str, bytes]:
             raise ValueError(f"{source} line {number}: expected name:key, name in a-z, 0-9 and -")
         if len(key) < 24:
             raise ValueError(f"{source} line {number}: the key must have at least 24 characters")
+        if not sendable(key):
+            # No client could send it in an Authorization header, so it would never match.
+            raise ValueError(f"{source} line {number}: the key must be printable ASCII")
         if name in found:
             raise ValueError(f"{source} line {number}: {name} is there twice")
         if digest(key) in found.values():
