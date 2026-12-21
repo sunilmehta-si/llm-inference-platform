@@ -23,9 +23,13 @@ def helm(*arguments):
 
 
 def render(*values, nvidia=False, file=None):
-    """The chart's objects by (kind, name without the release prefix)."""
+    """The chart's objects by (kind, name without the release prefix).
+
+    A values file comes before the --set values, which win; it then names the gateway's Secret.
+    """
     profile = ["-f", str(CHART / "values-nvidia.yaml")] if nvidia else []
-    given = ("gateway.existingSecret=key", *([] if nvidia else [f"gateway.backendUrl={ENGINE}"]))
+    key = [] if file else ["gateway.existingSecret=key"]
+    given = (*key, *([] if nvidia else [f"gateway.backendUrl={ENGINE}"]))
     sets = [part for value in (*given, *values) for part in ("--set", value)]
     run = helm(*profile, *(["-f", str(file)] if file else []), *sets)
     assert run.returncode == 0, run.stderr
@@ -88,7 +92,7 @@ def test_gateway_env_cannot_set_what_the_chart_sets_itself():
 def test_a_large_number_in_a_values_file_reaches_the_pod_as_a_number(tmp_path):
     values = tmp_path / "values.yaml"
     values.write_text(
-        "gateway:\n  maxInflight: 1000000\n  requestsPerMinute: 10000000\n"
+        "gateway:\n  existingSecret: key\n  maxInflight: 1000000\n  requestsPerMinute: 10000000\n"
         "  requestTimeoutSeconds: 1200000\n"
         "  env: {MAX_BODY_BYTES: 1048576, QUEUE_TIMEOUT_SECONDS: 2.5, MAX_QUEUED: '8'}\n"
         "engine:\n  maxModelLen: 1048576\n  maxNumSeqs: 4\n"
@@ -155,6 +159,25 @@ def test_the_engine_and_the_gateway_share_the_engines_key():
         assert not {"VLLM_API_KEY", "BACKEND_API_KEY", "HF_TOKEN"} & set(
             env(render(nvidia=True), name)
         )
+
+
+def test_a_secret_name_is_a_name_whatever_yaml_would_make_of_it(tmp_path):
+    values = tmp_path / "values.yaml"
+    names = {"existingSecret": "0123", "apiKeysSecret": "true", "apiKeySecret": "null"}
+    values.write_text(
+        f"gateway: {{existingSecret: '{names['existingSecret']}', "
+        f"apiKeysSecret: '{names['apiKeysSecret']}'}}\n"
+        f"engine: {{apiKeySecret: '{names['apiKeySecret']}', huggingFaceSecret: '1e3'}}\n"
+    )
+    objects = render(nvidia=True, file=values)
+    assert secret_of(objects, "gateway", "GATEWAY_API_KEY")["name"] == "0123"  # not 83, octal
+    assert pod(objects, "gateway")["volumes"][0]["secret"]["secretName"] == "true"
+    assert secret_of(objects, "gateway", "BACKEND_API_KEY")["name"] == "null"
+    assert secret_of(objects, "engine", "VLLM_API_KEY")["name"] == "null"
+    assert secret_of(objects, "engine", "HF_TOKEN")["name"] == "1e3"
+    for value in ("gateway.existingSecret=Keys", "engine.apiKeySecret=a_b"):
+        run = helm("--set", "gateway.existingSecret=key", "--set", value)
+        assert run.returncode and "schema" in run.stderr, value
 
 
 def test_only_the_gateway_reaches_the_engine():

@@ -24,7 +24,7 @@ spec:
           env:
             {{- if .Values.gateway.existingSecret }}
             - name: GATEWAY_API_KEY
-              valueFrom: {secretKeyRef: {name: {{ .Values.gateway.existingSecret }}, key: GATEWAY_API_KEY}}
+              valueFrom: {secretKeyRef: {name: {{ .Values.gateway.existingSecret | quote }}, key: GATEWAY_API_KEY}}
             {{- else if not .Values.gateway.apiKeysSecret }}
             {{- fail "Set gateway.existingSecret (one key) or gateway.apiKeysSecret (a key per client)" }}
             {{- end }}
@@ -38,7 +38,7 @@ spec:
               value: {{ default (printf "http://%s-engine:8001" .Release.Name) .Values.gateway.backendUrl | quote }}
             {{- if .Values.engine.apiKeySecret }}
             - name: BACKEND_API_KEY
-              valueFrom: {secretKeyRef: {name: {{ .Values.engine.apiKeySecret }}, key: VLLM_API_KEY}}
+              valueFrom: {secretKeyRef: {name: {{ .Values.engine.apiKeySecret | quote }}, key: VLLM_API_KEY}}
             {{- end }}
             - {name: MODEL_ID, value: {{ .Values.gateway.model | quote }}}
             - {name: MAX_INFLIGHT, value: {{ include "inference.number" .Values.gateway.maxInflight | quote }}}
@@ -63,7 +63,7 @@ spec:
           volumeMounts: [{name: api-keys, mountPath: /etc/gateway, readOnly: true}]
       volumes:
         - name: api-keys
-          secret: {secretName: {{ .Values.gateway.apiKeysSecret }}}
+          secret: {secretName: {{ .Values.gateway.apiKeysSecret | quote }}}
           {{- end }}
 ---
 apiVersion: v1
