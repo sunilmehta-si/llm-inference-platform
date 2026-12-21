@@ -40,9 +40,9 @@ spec:
             - --port
             - "8001"
             - --max-model-len
-            - {{ .Values.engine.maxModelLen | quote }}
+            - {{ include "inference.number" .Values.engine.maxModelLen | quote }}
             - --max-num-seqs
-            - {{ .Values.engine.maxNumSeqs | quote }}
+            - {{ include "inference.number" .Values.engine.maxNumSeqs | quote }}
             {{- if .Values.engine.revision }}
             - --revision
             - {{ .Values.engine.revision | quote }}

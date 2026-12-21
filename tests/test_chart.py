@@ -22,12 +22,12 @@ def helm(*arguments):
     return subprocess.run(command, capture_output=True, text=True)
 
 
-def render(*values, nvidia=False):
+def render(*values, nvidia=False, file=None):
     """The chart's objects by (kind, name without the release prefix)."""
     profile = ["-f", str(CHART / "values-nvidia.yaml")] if nvidia else []
     given = ("gateway.existingSecret=key", *([] if nvidia else [f"gateway.backendUrl={ENGINE}"]))
     sets = [part for value in (*given, *values) for part in ("--set", value)]
-    run = helm(*profile, *sets)
+    run = helm(*profile, *(["-f", str(file)] if file else []), *sets)
     assert run.returncode == 0, run.stderr
     objects = [document for document in yaml.safe_load_all(run.stdout) if document]
     return {(o["kind"], o["metadata"]["name"].removeprefix("inference-")): o for o in objects}
@@ -83,6 +83,27 @@ def test_gateway_env_cannot_set_what_the_chart_sets_itself():
     for name in ("MAX_INFLIGHT", "GATEWAY_API_KEY", "BACKEND_URL"):
         run = helm("--set", "gateway.existingSecret=key", "--set", f"gateway.env.{name}=1")
         assert run.returncode and "schema" in run.stderr, name
+
+
+def test_a_large_number_in_a_values_file_reaches_the_pod_as_a_number(tmp_path):
+    values = tmp_path / "values.yaml"
+    values.write_text(
+        "gateway:\n  maxInflight: 1000000\n  requestsPerMinute: 10000000\n"
+        "  requestTimeoutSeconds: 1200000\n"
+        "  env: {MAX_BODY_BYTES: 1048576, QUEUE_TIMEOUT_SECONDS: 2.5, MAX_QUEUED: '8'}\n"
+        "engine:\n  maxModelLen: 1048576\n  maxNumSeqs: 4\n"
+    )
+    objects = render(nvidia=True, file=values)
+    got = env(objects)
+    assert got["MAX_INFLIGHT"] == "1000000" and got["REQUESTS_PER_MINUTE"] == "10000000"
+    assert got["REQUEST_TIMEOUT_SECONDS"] == "1200000" and got["MAX_BODY_BYTES"] == "1048576"
+    assert (got["QUEUE_TIMEOUT_SECONDS"], got["MAX_QUEUED"]) == ("2.5", "8")
+    args = container(objects, "engine")["args"]
+    assert (flag(args, "--max-model-len"), flag(args, "--max-num-seqs")) == ("1048576", "4")
+    names = {item.metadata["env"]: item.type for item in fields(Settings)}
+    for name, value in got.items():
+        if names.get(name) in (int, float):
+            names[name](value)  # what Settings.from_env does with it
 
 
 def test_engine_limits_come_from_the_values():
