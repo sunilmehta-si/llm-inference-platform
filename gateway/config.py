@@ -59,6 +59,9 @@ class Settings:
             raise ValueError("BACKEND_API_KEY must be printable ASCII with no space around it")
         if not self.model.strip():
             raise ValueError("MODEL_ID must name the model the backend serves")
+        if self.model != self.model.strip():
+            # Compared as it is with the engine's model list and with every request's model.
+            raise ValueError("MODEL_ID must have no space around it")
         for item in fields(self):
             value = getattr(self, item.name)
             if item.type not in (int, float) or (value == 0 and item.default == 0):
