@@ -55,6 +55,11 @@ async def invalid_request(request: Request, error: RequestValidationError) -> JS
     if first["type"] == "json_invalid":  # its place is a character offset, not a field
         content = body(422, "invalid_json", "The body is not valid JSON", "body")
         return JSONResponse(content, 422)
+    if isinstance(error.body, bytes):
+        # FastAPI reads a body as JSON only when its Content-Type says so, and validates the bytes
+        # otherwise: the client was told its JSON object should be a dictionary or object.
+        text = "The body must be JSON, sent with the header Content-Type: application/json"
+        return JSONResponse(body(422, "invalid_request", text, "body"), 422)
     where = place(first, error.body)
     content = body(422, "invalid_request", f"{where}: {first['msg']}", where)
     return JSONResponse(content, 422)

@@ -1,5 +1,7 @@
 """Failures of the backend and of the request: the status, the body, and what is counted."""
 
+import json
+
 import httpx
 import pytest
 from support import HEADERS, PAYLOAD, chat, metric, serve
@@ -124,4 +126,22 @@ def test_a_body_that_is_not_json_is_named_as_such(raw):
             "invalid_json",
             "body",
         )
+        assert metric(c, 'llm_rejected_total{reason="invalid"}') == 1
+
+
+@pytest.mark.parametrize("kind", ["application/x-www-form-urlencoded", "text/plain"])
+def test_json_sent_as_another_type_is_told_which_header_is_missing(kind):
+    # curl -d without -H 'Content-Type: application/json' says it is sending a form. The answer was
+    # "body: Input should be a valid dictionary or object", about a body that is one.
+    with serve() as c:
+        headers = {**HEADERS, "content-type": kind}
+        response = c.post("/v1/chat/completions", content=json.dumps(PAYLOAD), headers=headers)
+        error = response.json()["error"]
+        assert (response.status_code, error["code"], error["param"]) == (
+            422,
+            "invalid_request",
+            "body",
+        )
+        assert "Content-Type: application/json" in error["message"]
+        assert "dictionary" not in error["message"]
         assert metric(c, 'llm_rejected_total{reason="invalid"}') == 1
