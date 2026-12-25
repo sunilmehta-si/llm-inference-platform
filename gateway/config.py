@@ -44,6 +44,10 @@ class Settings:
         if self.api_key and not sendable(self.api_key):
             # A Secret made from a file often ends in a newline; clients send the key without it.
             raise ValueError("GATEWAY_API_KEY must be printable ASCII with no space around it")
+        if any(letter.isspace() or not letter.isprintable() for letter in self.backend_url):
+            # urlparse drops a tab or a line ending and a space in front; the HTTP client does not,
+            # and failed with a traceback at the start, or at every request.
+            raise ValueError("BACKEND_URL must have no space, tab or line ending in it")
         try:
             url = urlparse(self.backend_url)
             port = url.port  # read only when asked for: a bad port fails here, not at a request
