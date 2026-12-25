@@ -66,6 +66,17 @@ def test_default_may_not_have_two_keys(tmp_path):
         Keys(KEY, str(path))
 
 
+def test_the_one_key_may_not_be_a_named_clients_key_as_well(tmp_path):
+    # Giving the one key a name in the file, with GATEWAY_API_KEY still set: the client stayed
+    # "default" in the log and in its limits, and the name in the file meant nothing.
+    path = tmp_path / "keys"
+    path.write_text(f"shop:{KEY}\nsearch:{B}")
+    with pytest.raises(ValueError, match="GATEWAY_API_KEY is also the key of shop") as caught:
+        Keys(KEY, str(path))
+    assert KEY not in str(caught.value)
+    assert Keys("", str(path)).client(f"Bearer {KEY}") == "shop"
+
+
 def test_a_rotated_file_takes_effect_without_a_restart(tmp_path):
     clock = iter(range(0, 1000, 10)).__next__
     path = tmp_path / "keys"

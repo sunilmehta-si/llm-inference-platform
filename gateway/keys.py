@@ -72,6 +72,10 @@ class Keys:
         if self.single:
             if DEFAULT in found:
                 raise ValueError(f"{DEFAULT} in API_KEYS_FILE is the name of GATEWAY_API_KEY")
+            for name, known in found.items():
+                if known == digest(self.single):
+                    # One key, two names: the client would be "default", whatever the file says.
+                    raise ValueError(f"GATEWAY_API_KEY is also the key of {name} in API_KEYS_FILE")
             found[DEFAULT] = digest(self.single)
         return found
 
