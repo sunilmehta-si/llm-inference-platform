@@ -53,7 +53,8 @@ class Settings:
             port = url.port  # read only when asked for: a bad port fails here, not at a request
         except ValueError as error:
             raise ValueError(f"BACKEND_URL is not a URL: {error}") from None
-        if url.scheme not in {"http", "https"} or not url.hostname or url.username:
+        # The "@" and not url.username, which is empty for http://:password@host.
+        if url.scheme not in {"http", "https"} or not url.hostname or "@" in url.netloc:
             raise ValueError("BACKEND_URL must be an HTTP(S) URL without credentials")
         if port == 0:
             raise ValueError("BACKEND_URL must name a port from 1 to 65535, or none")
