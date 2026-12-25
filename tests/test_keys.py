@@ -42,6 +42,16 @@ def test_a_bad_file_says_which_line_without_showing_it(text, problem):
     assert A not in str(caught.value) and "short" not in str(caught.value)
 
 
+def test_a_file_written_on_windows_is_read_like_any_other(tmp_path):
+    # PowerShell's Out-File -Encoding utf8 starts a file with a byte order mark, which no editor
+    # shows: line 1 was refused as not being name:key, and it was.
+    path = tmp_path / "keys"
+    for first, clients in ((f"shop:{A}", ["shop", "search"]), ("# clients", [None, "search"])):
+        path.write_bytes(b"\xef\xbb\xbf" + f"{first}\r\nsearch:{B}\r\n".encode())
+        keys = Keys("", str(path))
+        assert [keys.client(f"Bearer {key}") for key in (A, B)] == clients
+
+
 def test_a_file_that_cannot_be_read_names_the_variable(tmp_path):
     path = tmp_path / "keys"
     path.write_bytes(b"shop:\xff" + A.encode())

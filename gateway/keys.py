@@ -61,7 +61,9 @@ class Keys:
     def read(self) -> str:
         """The file's text. An error names the variable, as every other bad setting does."""
         try:
-            return Path(self.path).read_text(encoding="utf-8")
+            # utf-8-sig: without the byte order mark that Windows tools put in front, which
+            # would be part of the first line's name, or hide that it is a comment.
+            return Path(self.path).read_text(encoding="utf-8-sig")
         except OSError as error:
             raise ValueError(f"API_KEYS_FILE {self.path}: {error.strerror or error}") from None
         except UnicodeDecodeError:
