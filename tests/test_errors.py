@@ -29,7 +29,7 @@ def test_a_request_the_backend_refuses_is_the_clients_error(status):
         assert response.status_code == 400
         assert "context" in response.text and "private" not in response.text
         assert metric(c, 'llm_requests_total{outcome="refused"}') == 1
-        assert metric(c, 'llm_requests_total{outcome="error"}') is None
+        assert metric(c, 'llm_requests_total{outcome="error"}') == 0
         assert metric(c, "llm_inflight") == 0
 
 

@@ -13,7 +13,7 @@ def test_a_malformed_event_is_a_backend_error_not_a_client_cancel(data):
         text = chat(c, STREAM).text
         assert "Backend stream failed" in text
         assert metric(c, 'llm_requests_total{outcome="error"}') == 1
-        assert metric(c, 'llm_requests_total{outcome="cancelled"}') is None
+        assert metric(c, 'llm_requests_total{outcome="cancelled"}') == 0
         assert metric(c, "llm_inflight") == 0
 
 
