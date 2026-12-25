@@ -87,7 +87,12 @@ def test_a_validation_error_names_the_field_and_never_repeats_the_prompt():
         assert "secret plans" not in response.text and "robot" not in response.text
 
 
-@pytest.mark.parametrize("raw", [b"{bad", b'{"model": "x",}'])
+# The last two are what json.loads gives up on in its own way: text that is not UTF-8 (here
+# Latin-1), and brackets nested deeper than Python follows them.
+@pytest.mark.parametrize(
+    "raw",
+    [b"{bad", b'{"model": "x",}', b'{"model": "caf\xe9"}', pytest.param(b"[" * 60000, id="deep")],
+)
 def test_a_body_that_is_not_json_is_named_as_such(raw):
     with serve() as c:
         headers = {**HEADERS, "content-type": "application/json"}

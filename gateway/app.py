@@ -11,6 +11,7 @@ import httpx
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import generate_latest
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -134,6 +135,30 @@ class BodyLimit:
         await self.app(scope, replay, send)
 
 
+class JsonBody(Request):
+    """A body that json.loads gives up on in its own way is not valid JSON either.
+
+    Text that is not UTF-8 and brackets nested deeper than Python follows them are no
+    JSONDecodeError, so FastAPI answered them with a 400 of its own, which no metric counted.
+    """
+
+    async def json(self):
+        try:
+            return await super().json()
+        except (UnicodeDecodeError, RecursionError):
+            raise json.JSONDecodeError("Not UTF-8, or nested too deep", "", 0) from None
+
+
+class JsonRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def read(request: Request):
+            return await handle(JsonBody(request.scope, request.receive))
+
+        return read
+
+
 class RequestId:
     """Name every request: the client's X-Request-ID if it is a plain one, else a new one.
 
@@ -241,6 +266,7 @@ def create_app(settings: Settings | None = None, transport=None):
         lifespan=lifespan,
         exception_handlers=HANDLERS,
     )
+    app.router.route_class = JsonRoute
     app.add_middleware(
         BodyLimit,
         limit=settings.max_body_bytes,
