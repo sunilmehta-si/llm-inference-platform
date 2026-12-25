@@ -129,6 +129,22 @@ def test_a_body_that_is_not_json_is_named_as_such(raw):
         assert metric(c, 'llm_rejected_total{reason="invalid"}') == 1
 
 
+def test_a_caller_without_the_key_is_refused_before_its_json_is_judged():
+    # FastAPI reads the body as JSON before it asks for the key: a caller with no key, or a wrong
+    # one, got the 422 of a known client and was counted as invalid, not as auth.
+    with serve() as c:
+        for headers in ({}, {"authorization": "Bearer wrong"}):
+            headers = {**headers, "content-type": "application/json"}
+            response = c.post("/v1/chat/completions", content=b"{bad", headers=headers)
+            assert (response.status_code, response.json()["error"]["code"]) == (
+                401,
+                "invalid_api_key",
+            )
+            assert response.headers["www-authenticate"] == "Bearer"
+        assert metric(c, 'llm_rejected_total{reason="auth"}') == 2
+        assert metric(c, 'llm_rejected_total{reason="invalid"}') in (None, 0)
+
+
 @pytest.mark.parametrize("kind", ["application/x-www-form-urlencoded", "text/plain"])
 def test_json_sent_as_another_type_is_told_which_header_is_missing(kind):
     # curl -d without -H 'Content-Type: application/json' says it is sending a form. The answer was

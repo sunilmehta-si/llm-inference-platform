@@ -20,7 +20,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from gateway import __version__
 from gateway.admission import Admission, Rejected
 from gateway.config import Settings
-from gateway.errors import HANDLERS, ApiError, invalid_request
+from gateway.errors import HANDLERS, ApiError, http_error, invalid_request
 from gateway.errors import body as error_body
 from gateway.keys import Keys
 from gateway.protocol import StreamMonitor, as_dict, as_list, reported
@@ -289,8 +289,19 @@ def create_app(settings: Settings | None = None, transport=None):
 
     app.add_middleware(RequestId)  # added last, so it is outermost and names refusals too
 
+    def unknown_key() -> ApiError:
+        rejected.labels("auth").inc()
+        return ApiError(
+            401, "invalid_api_key", "Invalid bearer token", {"WWW-Authenticate": "Bearer"}
+        )
+
     @app.exception_handler(RequestValidationError)
     async def count_invalid(request: Request, error: RequestValidationError):
+        not_json = error.errors()[0]["type"] == "json_invalid"
+        if not_json and keys.client(request.headers.get("authorization")) is None:
+            # FastAPI reads the body as JSON before it asks for the key, so only this mistake
+            # arrives here from a caller without one. The route that takes a body wants the key.
+            return await http_error(request, unknown_key())
         rejected.labels("invalid").inc()
         return await invalid_request(request, error)
 
@@ -320,10 +331,7 @@ def create_app(settings: Settings | None = None, transport=None):
     async def authorize(authorization: str | None = Header(default=None)):
         client = keys.client(authorization)
         if client is None:
-            rejected.labels("auth").inc()
-            raise ApiError(
-                401, "invalid_api_key", "Invalid bearer token", {"WWW-Authenticate": "Bearer"}
-            )
+            raise unknown_key()
         return client
 
     async def admit(client: str, request: Request):
