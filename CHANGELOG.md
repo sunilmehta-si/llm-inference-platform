@@ -16,6 +16,12 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - Chart: with its own engine, `gateway.model` must be `engine.model` unless `engine.extraArgs` gives a
   `--served-model-name`. `GATEWAY_HOST` and `GATEWAY_PORT` are set by the chart and refused in `gateway.env`.
   A Secret name must be a DNS-1123 name.
+- `gateway.env` takes only the variables the gateway reads there (`MAX_QUEUED`, `QUEUE_TIMEOUT_SECONDS`,
+  `TOKENS_PER_MINUTE`, `MAX_INFLIGHT_PER_KEY`, `MAX_OUTPUT_TOKENS`, `MAX_BODY_BYTES`, `BODY_TIMEOUT_SECONDS`). A
+  misspelt name, `MAX_QUEUE` say, rendered and was read by nothing.
+- A start stops on a `GATEWAY_API_KEY` that is also a named client's key in `API_KEYS_FILE` (that client was
+  `default` in the log and in its limits), and on a `BACKEND_URL` with a space, tab or line ending in it or with a
+  password and no user name.
 
 ### Fixed
 - `make engine` stopped at once on macOS's own bash 3.2 unless `MODEL_REVISION` was set.
@@ -34,6 +40,15 @@ All notable changes to this project. The format follows [Keep a Changelog](https
   moved the gateway off its probes' port; setting only `engine.model` gave a gateway that was never ready.
 - An `API_KEYS_FILE` that was missing or not UTF-8 stopped the start with Python's words, not the variable's name.
 - The benchmark left requests whose tokens all arrived at once out of its time-per-token percentiles.
+- A caller without the key gets the 401 for a body that is not JSON too. It got the 422 of a known client and was
+  counted as `invalid`, not `auth`.
+- A body that is not UTF-8, or nested too deep to read, is `invalid_json` and counted. It was FastAPI's own 400,
+  which no metric counted.
+- A bad `stop` list is told what is wrong with it, with `param` `stop` or `stop.1`; it was told it is no string.
+  JSON sent without `Content-Type: application/json` is told which header is missing.
+- `llm_requests_total` has every outcome from the start, at 0. A series that first appears at 1 is in no `rate()`,
+  so `InferenceRequestFailures` needed one failure more after a start.
+- An `API_KEYS_FILE` that starts with a byte order mark, as Windows tools write it, is read.
 
 ## [0.3.0] - 2026-12-16
 
