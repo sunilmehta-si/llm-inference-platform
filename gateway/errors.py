@@ -29,13 +29,33 @@ async def http_error(request: Request, error: StarletteHTTPException) -> JSONRes
     return JSONResponse(content, error.status_code, headers=error.headers)
 
 
+def place(first: dict, value) -> str:
+    """Where in the body an error is: the keys and indexes that lead there.
+
+    For a field with more than one form, `loc` also has the name of the form that was tried, which
+    is in no body: a part that is no key of an object and no index of a list is left out. Only a
+    field that is missing is a key the body does not have.
+    """
+    parts = []
+    for part in first["loc"][1:]:
+        if isinstance(part, str) and isinstance(value, dict):
+            if part not in value and first["type"] != "missing":
+                continue
+            parts.append(part)
+            value = value.get(part)
+        elif isinstance(part, int) and isinstance(value, list):
+            parts.append(str(part))
+            value = value[part] if part < len(value) else None
+    return ".".join(parts) or "body"
+
+
 async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
     """The first problem and where it is. The value is left out: it can be a prompt."""
     first = error.errors()[0]
     if first["type"] == "json_invalid":  # its place is a character offset, not a field
         content = body(422, "invalid_json", "The body is not valid JSON", "body")
         return JSONResponse(content, 422)
-    where = ".".join(str(part) for part in first["loc"][1:]) or "body"
+    where = place(first, error.body)
     content = body(422, "invalid_request", f"{where}: {first['msg']}", where)
     return JSONResponse(content, 422)
 

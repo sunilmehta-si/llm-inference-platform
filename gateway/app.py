@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import generate_latest
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
 from starlette.datastructures import Headers, MutableHeaders
 
 from gateway import __version__
@@ -53,6 +53,19 @@ class Message(BaseModel):
 StopText = Annotated[str, Field(min_length=1, max_length=256)]
 
 
+def form(value) -> str:
+    """Which of its two forms `stop` came in, so that an error is about that one and not about
+    the first one tried: a list was told it is no string, whatever was wrong with it."""
+    return "texts" if isinstance(value, list) else "text"
+
+
+Stop = Annotated[
+    Annotated[StopText, Tag("text")]
+    | Annotated[list[StopText], Field(min_length=1, max_length=4), Tag("texts")],
+    Discriminator(form),
+]
+
+
 class ResponseFormat(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["text", "json_object"]
@@ -66,7 +79,7 @@ class ChatRequest(BaseModel):
     max_completion_tokens: int | None = Field(default=None, ge=1)
     temperature: float = Field(default=0.2, ge=0, le=2)
     top_p: float | None = Field(default=None, gt=0, le=1)
-    stop: StopText | Annotated[list[StopText], Field(min_length=1, max_length=4)] | None = None
+    stop: Stop | None = None
     seed: int | None = Field(default=None, ge=-(2**63), lt=2**63)
     presence_penalty: float | None = Field(default=None, ge=-2, le=2)
     frequency_penalty: float | None = Field(default=None, ge=-2, le=2)

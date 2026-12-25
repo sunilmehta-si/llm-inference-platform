@@ -87,6 +87,27 @@ def test_a_validation_error_names_the_field_and_never_repeats_the_prompt():
         assert "secret plans" not in response.text and "robot" not in response.text
 
 
+@pytest.mark.parametrize(
+    "stop, where, problem",
+    [
+        (["a", "b", "c", "d", "e"], "stop", "at most 4 items"),
+        ([], "stop", "at least 1 item"),
+        (["END", ""], "stop.1", "at least 1 character"),
+        (["x" * 257], "stop.0", "at most 256 characters"),
+        (["END", 5], "stop.1", "valid string"),
+        ("x" * 257, "stop", "at most 256 characters"),
+        (5, "stop", "valid string"),
+        ({"words": "END"}, "stop", "valid string"),
+    ],
+)
+def test_a_bad_stop_is_told_what_is_wrong_with_it_in_either_form(stop, where, problem):
+    # A list was told "stop.constrained-str: Input should be a valid string", whatever was wrong.
+    with serve() as c:
+        error = chat(c, {**PAYLOAD, "stop": stop}).json()["error"]
+        assert error["param"] == where and error["message"].startswith(f"{where}: ")
+        assert problem in error["message"]
+
+
 # The last two are what json.loads gives up on in its own way: text that is not UTF-8 (here
 # Latin-1), and brackets nested deeper than Python follows them.
 @pytest.mark.parametrize(
