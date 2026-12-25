@@ -79,15 +79,34 @@ def test_every_gateway_setting_can_be_set_and_is_one():
     assert set(got) <= {item.metadata["env"] for item in fields(Settings)} | ADDRESS
 
 
-def test_gateway_env_cannot_set_what_the_chart_sets_itself():
+def chart_sets():
+    """The variables the gateway's template sets from values of their own."""
     template = (CHART / "templates/gateway.yaml").read_text()
-    own = set(re.findall(r"name: ([A-Z_]+)", template))
+    return set(re.findall(r"name: ([A-Z_]+)", template))
+
+
+def env_names():
+    """The names the schema takes under gateway.env."""
     schema = json.loads((CHART / "values.schema.json").read_text())
-    names = schema["properties"]["gateway"]["properties"]["env"]["propertyNames"]
-    assert set(names["not"]["enum"]) == own
+    return set(schema["properties"]["gateway"]["properties"]["env"]["propertyNames"]["enum"])
+
+
+def test_gateway_env_cannot_set_what_the_chart_sets_itself():
+    assert chart_sets() >= {"MAX_INFLIGHT", "MODEL_ID", *ADDRESS} and not chart_sets() & env_names()
     for name in ("MAX_INFLIGHT", "GATEWAY_API_KEY", "BACKEND_URL", *ADDRESS):
         run = helm("--set", "gateway.existingSecret=key", "--set", f"gateway.env.{name}=1")
         assert run.returncode and "schema" in run.stderr, name
+
+
+def test_gateway_env_takes_no_variable_the_gateway_does_not_read():
+    # MAX_QUEUE for MAX_QUEUED rendered, reached the pod and was read by nothing: no waiting line
+    given = ("--set", "gateway.existingSecret=key", "--set", f"gateway.backendUrl={ENGINE}")
+    assert helm(*given, "--set", "gateway.env.MAX_QUEUED=8").returncode == 0
+    for name in ("MAX_QUEUE", "QUEUE_TIMEOUT", "MAX_OUTPUT_TOKEN", "LOG_LEVEL"):
+        run = helm(*given, "--set", f"gateway.env.{name}=8")
+        assert run.returncode and "schema" in run.stderr, name
+    read = {item.metadata["env"] for item in fields(Settings)}
+    assert env_names() == read - chart_sets()
 
 
 def test_a_large_number_in_a_values_file_reaches_the_pod_as_a_number(tmp_path):

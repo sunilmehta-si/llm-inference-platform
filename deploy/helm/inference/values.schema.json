@@ -19,8 +19,7 @@
         "env": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z_]+$",
-            "not": {"enum": ["API_KEYS_FILE", "BACKEND_API_KEY", "BACKEND_URL", "GATEWAY_API_KEY", "GATEWAY_HOST", "GATEWAY_PORT", "MAX_INFLIGHT", "MODEL_ID", "REQUESTS_PER_MINUTE", "REQUEST_TIMEOUT_SECONDS"]}
+            "enum": ["BODY_TIMEOUT_SECONDS", "MAX_BODY_BYTES", "MAX_INFLIGHT_PER_KEY", "MAX_OUTPUT_TOKENS", "MAX_QUEUED", "QUEUE_TIMEOUT_SECONDS", "TOKENS_PER_MINUTE"]
           },
           "additionalProperties": {"type": ["string", "number"]}
         },
