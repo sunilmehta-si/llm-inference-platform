@@ -1,5 +1,7 @@
 """Failures of the backend and of the request: the status, the body, and what is counted."""
 
+import json
+
 import httpx
 import pytest
 from support import HEADERS, PAYLOAD, chat, metric, serve
@@ -27,7 +29,7 @@ def test_a_request_the_backend_refuses_is_the_clients_error(status):
         assert response.status_code == 400
         assert "context" in response.text and "private" not in response.text
         assert metric(c, 'llm_requests_total{outcome="refused"}') == 1
-        assert metric(c, 'llm_requests_total{outcome="error"}') is None
+        assert metric(c, 'llm_requests_total{outcome="error"}') == 0
         assert metric(c, "llm_inflight") == 0
 
 
@@ -87,7 +89,33 @@ def test_a_validation_error_names_the_field_and_never_repeats_the_prompt():
         assert "secret plans" not in response.text and "robot" not in response.text
 
 
-@pytest.mark.parametrize("raw", [b"{bad", b'{"model": "x",}'])
+@pytest.mark.parametrize(
+    "stop, where, problem",
+    [
+        (["a", "b", "c", "d", "e"], "stop", "at most 4 items"),
+        ([], "stop", "at least 1 item"),
+        (["END", ""], "stop.1", "at least 1 character"),
+        (["x" * 257], "stop.0", "at most 256 characters"),
+        (["END", 5], "stop.1", "valid string"),
+        ("x" * 257, "stop", "at most 256 characters"),
+        (5, "stop", "valid string"),
+        ({"words": "END"}, "stop", "valid string"),
+    ],
+)
+def test_a_bad_stop_is_told_what_is_wrong_with_it_in_either_form(stop, where, problem):
+    # A list was told "stop.constrained-str: Input should be a valid string", whatever was wrong.
+    with serve() as c:
+        error = chat(c, {**PAYLOAD, "stop": stop}).json()["error"]
+        assert error["param"] == where and error["message"].startswith(f"{where}: ")
+        assert problem in error["message"]
+
+
+# The last two are what json.loads gives up on in its own way: text that is not UTF-8 (here
+# Latin-1), and brackets nested deeper than Python follows them.
+@pytest.mark.parametrize(
+    "raw",
+    [b"{bad", b'{"model": "x",}', b'{"model": "caf\xe9"}', pytest.param(b"[" * 60000, id="deep")],
+)
 def test_a_body_that_is_not_json_is_named_as_such(raw):
     with serve() as c:
         headers = {**HEADERS, "content-type": "application/json"}
@@ -98,4 +126,38 @@ def test_a_body_that_is_not_json_is_named_as_such(raw):
             "invalid_json",
             "body",
         )
+        assert metric(c, 'llm_rejected_total{reason="invalid"}') == 1
+
+
+def test_a_caller_without_the_key_is_refused_before_its_json_is_judged():
+    # FastAPI reads the body as JSON before it asks for the key: a caller with no key, or a wrong
+    # one, got the 422 of a known client and was counted as invalid, not as auth.
+    with serve() as c:
+        for headers in ({}, {"authorization": "Bearer wrong"}):
+            headers = {**headers, "content-type": "application/json"}
+            response = c.post("/v1/chat/completions", content=b"{bad", headers=headers)
+            assert (response.status_code, response.json()["error"]["code"]) == (
+                401,
+                "invalid_api_key",
+            )
+            assert response.headers["www-authenticate"] == "Bearer"
+        assert metric(c, 'llm_rejected_total{reason="auth"}') == 2
+        assert metric(c, 'llm_rejected_total{reason="invalid"}') in (None, 0)
+
+
+@pytest.mark.parametrize("kind", ["application/x-www-form-urlencoded", "text/plain"])
+def test_json_sent_as_another_type_is_told_which_header_is_missing(kind):
+    # curl -d without -H 'Content-Type: application/json' says it is sending a form. The answer was
+    # "body: Input should be a valid dictionary or object", about a body that is one.
+    with serve() as c:
+        headers = {**HEADERS, "content-type": kind}
+        response = c.post("/v1/chat/completions", content=json.dumps(PAYLOAD), headers=headers)
+        error = response.json()["error"]
+        assert (response.status_code, error["code"], error["param"]) == (
+            422,
+            "invalid_request",
+            "body",
+        )
+        assert "Content-Type: application/json" in error["message"]
+        assert "dictionary" not in error["message"]
         assert metric(c, 'llm_rejected_total{reason="invalid"}') == 1

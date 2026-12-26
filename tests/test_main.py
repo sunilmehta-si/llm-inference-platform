@@ -43,6 +43,8 @@ def test_check_prints_every_setting_and_no_secret():
         ({"GATEWAY_API_KEY": KEY, "GATEWAY_PORT": "0"}, "gateway: GATEWAY_PORT must be a port"),
         ({"GATEWAY_API_KEY": KEY, "GATEWAY_HOST": ""}, "gateway: GATEWAY_HOST is empty"),
         ({"GATEWAY_API_KEY": KEY, "GATEWAY_HOST": " "}, "gateway: GATEWAY_HOST is empty"),
+        # a .env with Windows line endings: the check passed, and the start was a traceback
+        ({"GATEWAY_API_KEY": KEY, "BACKEND_URL": "http://engine:8001\r"}, "gateway: BACKEND_URL"),
     ],
 )
 def test_a_bad_setting_is_one_line_not_a_traceback(env, problem):

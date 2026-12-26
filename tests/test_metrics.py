@@ -25,6 +25,18 @@ def test_every_rejection_is_counted_with_its_reason(reason, send):
         assert metric(c, f'llm_rejected_total{{reason="{reason}"}}') == 1
 
 
+def test_every_outcome_is_counted_from_zero():
+    # Prometheus does not see a series go from absent to 1, so the first failure after a start was
+    # in no rate() or increase(): the alert on three failures in ten minutes took four.
+    outcomes = ("success", "error", "refused", "cancelled")
+    with serve() as c:
+        for outcome in outcomes:
+            assert metric(c, f'llm_requests_total{{outcome="{outcome}"}}') == 0
+        chat(c)
+        assert metric(c, 'llm_requests_total{outcome="success"}') == 1
+        assert c.get("/metrics").text.count("llm_requests_total{") == len(outcomes)
+
+
 def test_the_pace_of_a_stream_leaves_out_the_wait_for_its_first_token():
     now = [0.0]
     telemetry = Telemetry()

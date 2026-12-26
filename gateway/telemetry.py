@@ -15,6 +15,7 @@ from gateway import __version__
 from gateway.protocol import StreamMonitor
 
 logger = logging.getLogger("gateway")
+OUTCOMES = ("success", "error", "refused", "cancelled")  # of a Call
 
 
 def log_to_stderr():
@@ -37,6 +38,10 @@ class Telemetry:
             return Histogram(name, text, labels, buckets=buckets, registry=registry)
 
         self.requests = counter("llm_requests_total", "Completed requests", "outcome")
+        for outcome in OUTCOMES:
+            # From zero: Prometheus cannot see a series go from absent to 1, so the first failure
+            # after a start would be in no rate() or increase(), and the alert counts those.
+            self.requests.labels(outcome)
         self.rejected = counter("llm_rejected_total", "Rejected requests", "reason")
         self.completion_tokens = counter("llm_completion_tokens_total", "Backend-reported tokens")
         self.prompt_tokens = counter("llm_prompt_tokens_total", "Backend-reported prompt tokens")

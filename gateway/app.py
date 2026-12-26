@@ -11,15 +11,16 @@ import httpx
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import generate_latest
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
 from starlette.datastructures import Headers, MutableHeaders
 
 from gateway import __version__
 from gateway.admission import Admission, Rejected
 from gateway.config import Settings
-from gateway.errors import HANDLERS, ApiError, invalid_request
+from gateway.errors import HANDLERS, ApiError, http_error, invalid_request
 from gateway.errors import body as error_body
 from gateway.keys import Keys
 from gateway.protocol import StreamMonitor, as_dict, as_list, reported
@@ -52,6 +53,19 @@ class Message(BaseModel):
 StopText = Annotated[str, Field(min_length=1, max_length=256)]
 
 
+def form(value) -> str:
+    """Which of its two forms `stop` came in, so that an error is about that one and not about
+    the first one tried: a list was told it is no string, whatever was wrong with it."""
+    return "texts" if isinstance(value, list) else "text"
+
+
+Stop = Annotated[
+    Annotated[StopText, Tag("text")]
+    | Annotated[list[StopText], Field(min_length=1, max_length=4), Tag("texts")],
+    Discriminator(form),
+]
+
+
 class ResponseFormat(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["text", "json_object"]
@@ -65,7 +79,7 @@ class ChatRequest(BaseModel):
     max_completion_tokens: int | None = Field(default=None, ge=1)
     temperature: float = Field(default=0.2, ge=0, le=2)
     top_p: float | None = Field(default=None, gt=0, le=1)
-    stop: StopText | Annotated[list[StopText], Field(min_length=1, max_length=4)] | None = None
+    stop: Stop | None = None
     seed: int | None = Field(default=None, ge=-(2**63), lt=2**63)
     presence_penalty: float | None = Field(default=None, ge=-2, le=2)
     frequency_penalty: float | None = Field(default=None, ge=-2, le=2)
@@ -132,6 +146,30 @@ class BodyLimit:
             return await receive()
 
         await self.app(scope, replay, send)
+
+
+class JsonBody(Request):
+    """A body that json.loads gives up on in its own way is not valid JSON either.
+
+    Text that is not UTF-8 and brackets nested deeper than Python follows them are no
+    JSONDecodeError, so FastAPI answered them with a 400 of its own, which no metric counted.
+    """
+
+    async def json(self):
+        try:
+            return await super().json()
+        except (UnicodeDecodeError, RecursionError):
+            raise json.JSONDecodeError("Not UTF-8, or nested too deep", "", 0) from None
+
+
+class JsonRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def read(request: Request):
+            return await handle(JsonBody(request.scope, request.receive))
+
+        return read
 
 
 class RequestId:
@@ -241,6 +279,7 @@ def create_app(settings: Settings | None = None, transport=None):
         lifespan=lifespan,
         exception_handlers=HANDLERS,
     )
+    app.router.route_class = JsonRoute
     app.add_middleware(
         BodyLimit,
         limit=settings.max_body_bytes,
@@ -250,8 +289,19 @@ def create_app(settings: Settings | None = None, transport=None):
 
     app.add_middleware(RequestId)  # added last, so it is outermost and names refusals too
 
+    def unknown_key() -> ApiError:
+        rejected.labels("auth").inc()
+        return ApiError(
+            401, "invalid_api_key", "Invalid bearer token", {"WWW-Authenticate": "Bearer"}
+        )
+
     @app.exception_handler(RequestValidationError)
     async def count_invalid(request: Request, error: RequestValidationError):
+        not_json = error.errors()[0]["type"] == "json_invalid"
+        if not_json and keys.client(request.headers.get("authorization")) is None:
+            # FastAPI reads the body as JSON before it asks for the key, so only this mistake
+            # arrives here from a caller without one. The route that takes a body wants the key.
+            return await http_error(request, unknown_key())
         rejected.labels("invalid").inc()
         return await invalid_request(request, error)
 
@@ -281,10 +331,7 @@ def create_app(settings: Settings | None = None, transport=None):
     async def authorize(authorization: str | None = Header(default=None)):
         client = keys.client(authorization)
         if client is None:
-            rejected.labels("auth").inc()
-            raise ApiError(
-                401, "invalid_api_key", "Invalid bearer token", {"WWW-Authenticate": "Bearer"}
-            )
+            raise unknown_key()
         return client
 
     async def admit(client: str, request: Request):

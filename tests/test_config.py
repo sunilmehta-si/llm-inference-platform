@@ -32,6 +32,11 @@ def from_env(monkeypatch, **env):
         ("BACKEND_URL", "http://engine:http"),
         ("BACKEND_URL", "http://engine:0"),
         ("BACKEND_URL", "http://[::1"),
+        ("BACKEND_URL", "http://engine:8001\r"),
+        ("BACKEND_URL", "http://engine:8001\n"),
+        ("BACKEND_URL", " http://engine:8001"),
+        ("BACKEND_URL", "http://eng\tine:8001"),
+        ("BACKEND_URL", "http://the engine:8001"),
         ("MODEL_ID", " "),
         ("MODEL_ID", "test-model "),
         ("MODEL_ID", "test-model\r"),
@@ -45,6 +50,14 @@ def from_env(monkeypatch, **env):
 def test_a_bad_value_names_its_variable(monkeypatch, name, value):
     with pytest.raises(ValueError, match=name):
         from_env(monkeypatch, **{name: value})
+
+
+def test_a_backend_url_with_a_password_and_no_user_has_credentials_too(monkeypatch):
+    # python -m gateway check prints BACKEND_URL as it is, so a password in it must not get that far
+    for url in ("http://user:secret@engine:8001", "http://:secret@engine:8001", "http://@engine"):
+        with pytest.raises(ValueError, match="BACKEND_URL .* without credentials") as caught:
+            from_env(monkeypatch, BACKEND_URL=url)
+        assert "secret" not in str(caught.value)
 
 
 def test_every_variable_reaches_its_setting(monkeypatch):

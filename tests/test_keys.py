@@ -42,6 +42,16 @@ def test_a_bad_file_says_which_line_without_showing_it(text, problem):
     assert A not in str(caught.value) and "short" not in str(caught.value)
 
 
+def test_a_file_written_on_windows_is_read_like_any_other(tmp_path):
+    # PowerShell's Out-File -Encoding utf8 starts a file with a byte order mark, which no editor
+    # shows: line 1 was refused as not being name:key, and it was.
+    path = tmp_path / "keys"
+    for first, clients in ((f"shop:{A}", ["shop", "search"]), ("# clients", [None, "search"])):
+        path.write_bytes(b"\xef\xbb\xbf" + f"{first}\r\nsearch:{B}\r\n".encode())
+        keys = Keys("", str(path))
+        assert [keys.client(f"Bearer {key}") for key in (A, B)] == clients
+
+
 def test_a_file_that_cannot_be_read_names_the_variable(tmp_path):
     path = tmp_path / "keys"
     path.write_bytes(b"shop:\xff" + A.encode())
@@ -64,6 +74,17 @@ def test_default_may_not_have_two_keys(tmp_path):
     path.write_text(f"default:{A}")
     with pytest.raises(ValueError, match="GATEWAY_API_KEY"):
         Keys(KEY, str(path))
+
+
+def test_the_one_key_may_not_be_a_named_clients_key_as_well(tmp_path):
+    # Giving the one key a name in the file, with GATEWAY_API_KEY still set: the client stayed
+    # "default" in the log and in its limits, and the name in the file meant nothing.
+    path = tmp_path / "keys"
+    path.write_text(f"shop:{KEY}\nsearch:{B}")
+    with pytest.raises(ValueError, match="GATEWAY_API_KEY is also the key of shop") as caught:
+        Keys(KEY, str(path))
+    assert KEY not in str(caught.value)
+    assert Keys("", str(path)).client(f"Bearer {KEY}") == "shop"
 
 
 def test_a_rotated_file_takes_effect_without_a_restart(tmp_path):
