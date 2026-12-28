@@ -31,11 +31,14 @@ def compare(before, after) -> str:
     lines.append(f"| Successful requests | {done[0]} | {done[1]} | |")
     for field, name, scale, digits, more_is_better in MEASURES:
         old, new = before["summary"].get(field), after["summary"].get(field)
-        if not old or new is None:  # not measured by an older version, or no usage reported
+        if old is None or new is None:  # not measured by an older version, or no usage reported
             continue
-        change = (new - old) / old
-        word = "better" if (change > 0) == more_is_better else "worse"
-        verdict = f"{change:+.1%} {word}" if abs(change) >= 0.0005 else "same"
+        word = "better" if (new > old) == more_is_better else "worse"
+        if old:
+            change = (new - old) / old
+            verdict = f"{change:+.1%} {word}" if abs(change) >= 0.0005 else "same"
+        else:  # no share of nothing can be named
+            verdict = word if new else "same"
         lines.append(
             f"| {name} | {old * scale:.{digits}f} | {new * scale:.{digits}f} | {verdict} |"
         )
