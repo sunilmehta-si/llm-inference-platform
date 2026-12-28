@@ -82,12 +82,16 @@ class Keys:
         return found
 
     def signature(self):
-        """Changes whenever the file does, also when another file takes its place."""
+        """Changes whenever the file does, also when another file takes its place.
+
+        ctime moves with its mode as well, which may be all that kept it from being read, and unlike
+        mtime it is never set back, as cp -p and rsync -t do.
+        """
         try:
             stat = os.stat(self.path) if self.path else None
         except OSError:
             return "missing"
-        return stat and (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        return stat and (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
 
     def refresh(self):
         """Read a changed file. One that cannot be used leaves the keys in force as they were."""
