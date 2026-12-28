@@ -71,3 +71,10 @@ ERROR = 'console.log(JSON.stringify([get("error").textContent, get("request-stat
 def test_an_answer_is_shown_whichever_field_it_comes_in(field):
     error, stats = run(f'await ask("hello"); {ERROR}', delta(**{field: "Hm"}) + DONE)
     assert error == "" and stats.startswith("First token")
+
+
+@pytest.mark.parametrize("limit, asked", [(16, 16), (100, 100), (512, 128)])
+def test_the_page_never_asks_for_more_tokens_than_the_gateway_gives(limit, asked):
+    # The slider began at 32: under a MAX_OUTPUT_TOKENS of 16 every question was refused.
+    steps = 'await ask("hello"); console.log(JSON.stringify(sent.map((body) => body.max_tokens)));'
+    assert run(steps, delta(content="Hi") + DONE, limit) == [asked]

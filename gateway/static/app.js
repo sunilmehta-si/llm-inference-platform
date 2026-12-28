@@ -125,6 +125,7 @@ async function init() {
   try {
     const response = await fetch("/ui/config"); if (!response.ok) throw new Error("UI configuration unavailable");
     config = await response.json(); $("model-name").textContent = config.model;
+    $("max-tokens").min = Math.min(32, config.max_output_tokens);
     $("max-tokens").max = config.max_output_tokens;
     $("max-tokens").value = Math.min(128, config.max_output_tokens);
     $("tokens-value").textContent = $("max-tokens").value;
