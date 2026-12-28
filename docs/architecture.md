@@ -43,8 +43,9 @@ bound, `BODY_TIMEOUT_SECONDS`, which like the size limit holds before the key is
 ## Telemetry and credentials
 
 Prometheus labels hold only values from short fixed lists: outcome, mode, reason. The log has one JSON line
-per request with its id, the client's name from the keys file, outcome, times and token counts. Neither
-holds prompts, answers, keys, or the `user` field of a request; a test looks for them at every log level.
+per admitted request with its id, the client's name from the keys file, outcome, times and token counts; a
+rejected one is only counted. Neither holds prompts, answers, keys, or the `user` field of a request; a test
+looks for them at every log level.
 
 Health, readiness and metrics need no key, for probes and Prometheus; keep them within the internal network.
 However often `/readyz` is asked, the engine hears it once in two seconds. The engine itself is loopback-only

@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import math
 import os
 import platform
 import random
@@ -218,8 +219,10 @@ def main():
     args = parser.parse_args()
     if not args.model or min(args.requests, args.concurrency, args.max_tokens, args.timeout) <= 0:
         parser.error("Model and positive request/concurrency/token/timeout values are required")
-    if args.rate is not None and not args.rate > 0:
-        parser.error("--rate must be positive")
+    if not math.isfinite(args.timeout):
+        parser.error("--timeout must be a number of seconds")
+    if args.rate is not None and not (math.isfinite(args.rate) and args.rate > 0):
+        parser.error("--rate must be a positive number; to send all at once, use --concurrency")
     if args.warmup < 0:
         parser.error("Warmup must be nonnegative")
     asyncio.run(run(args))

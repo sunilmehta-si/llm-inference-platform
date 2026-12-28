@@ -14,6 +14,19 @@ def test_json_that_is_not_a_completion_is_a_502(body):
         assert metric(c, 'llm_requests_total{outcome="error"}') == 1
 
 
+def test_json_nested_too_deep_to_read_is_a_502_and_not_ready():
+    # A RecursionError, which is no ValueError: both were a plain-text 500 of the web server.
+    with serve(lambda r: httpx.Response(200, text='{"data": ' + "[" * 200_000)) as c:
+        response = chat(c)
+        assert (response.status_code, response.json()["error"]["code"]) == (
+            502,
+            "model_server_error",
+        )
+        assert metric(c, 'llm_backend_errors_total{reason="bad_response"}') == 1
+        ready = c.get("/readyz")
+        assert (ready.status_code, ready.json()) == (503, {"status": "backend_unavailable"})
+
+
 @pytest.mark.parametrize("usage", ["null", "[]", '{"completion_tokens": "9"}', "4"])
 def test_odd_usage_does_not_lose_the_answer(usage):
     body = '{"choices": [{"message": {"content": "hi"}}], "usage": ' + usage + "}"
@@ -110,11 +123,17 @@ def test_a_bad_stop_is_told_what_is_wrong_with_it_in_either_form(stop, where, pr
         assert problem in error["message"]
 
 
-# The last two are what json.loads gives up on in its own way: text that is not UTF-8 (here
-# Latin-1), and brackets nested deeper than Python follows them.
+# The last three are what json.loads gives up on in its own way: text that is not UTF-8 (here
+# Latin-1), brackets nested deeper than Python follows them, and a number of more than 4,300 digits.
 @pytest.mark.parametrize(
     "raw",
-    [b"{bad", b'{"model": "x",}', b'{"model": "caf\xe9"}', pytest.param(b"[" * 60000, id="deep")],
+    [
+        b"{bad",
+        b'{"model": "x",}',
+        b'{"model": "caf\xe9"}',
+        pytest.param(b"[" * 60000, id="deep"),
+        pytest.param(b'{"seed": ' + b"9" * 5000 + b"}", id="long number"),
+    ],
 )
 def test_a_body_that_is_not_json_is_named_as_such(raw):
     with serve() as c:

@@ -67,11 +67,11 @@ $("chat-form").addEventListener("submit", async (event) => {
   if (!key) { showError("Paste the gateway API key from your local .env file first."); $("api-key").focus(); return; }
   if (history.length >= 62) { showError("Clear this conversation before sending more messages."); return; }
   showError(""); busy(true);
+  controller = new AbortController();  // before the key check, during which Stop is already there
   if (!(await checkKey())) { busy(false); return; }
   addMessage("user", prompt); $("prompt").value = "";
   const answer = addMessage("assistant", "Waiting for the model…");
   const start = performance.now(); let first = null, text = "", usage = null, done = false;
-  controller = new AbortController();
   let reader;
   try {
     const response = await fetch("/v1/chat/completions", {
@@ -98,7 +98,7 @@ $("chat-form").addEventListener("submit", async (event) => {
         if (chunk.error) throw new Error(chunk.error.message || "The model stream failed.");
         if (chunk.usage) usage = chunk.usage;
         const delta = chunk.choices?.[0]?.delta;
-        const content = delta?.content || delta?.reasoning_content || "";
+        const content = delta?.content || delta?.reasoning || delta?.reasoning_content || "";
         if (content) {
           first ??= (performance.now() - start) / 1000; text += content;
           answer.textContent = text; messages.scrollTop = messages.scrollHeight;
@@ -125,6 +125,7 @@ async function init() {
   try {
     const response = await fetch("/ui/config"); if (!response.ok) throw new Error("UI configuration unavailable");
     config = await response.json(); $("model-name").textContent = config.model;
+    $("max-tokens").min = Math.min(32, config.max_output_tokens);
     $("max-tokens").max = config.max_output_tokens;
     $("max-tokens").value = Math.min(128, config.max_output_tokens);
     $("tokens-value").textContent = $("max-tokens").value;

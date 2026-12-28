@@ -1,11 +1,15 @@
 """API keys from the environment and from a file."""
 
+import os
+import time
+
 import pytest
 from support import KEY, chat, serve
 
 from gateway.keys import Keys, parse
 
 A, B = "a" * 24, "b" * 24
+TICK = 0.02  # longer than the steps in which a filesystem counts time
 
 
 def bearer(key):
@@ -127,3 +131,30 @@ def test_the_file_is_looked_at_no_more_than_once_in_five_seconds(tmp_path):
     assert keys.client(f"Bearer {B}") is None
     now[0] = 5.0
     assert keys.client(f"Bearer {B}") == "search"
+
+
+def test_a_file_that_becomes_readable_is_read_without_another_change(tmp_path):
+    # Written for root only, then opened up with chmod: the time of its last write stays, so the
+    # gateway took it for the file it had already failed to read, and never looked again.
+    clock = iter(range(0, 1000, 10)).__next__
+    path = tmp_path / "keys"
+    path.write_text(f"shop:{A}")
+    keys = Keys("", str(path), clock=clock)
+    path.write_text(f"search:{B}")
+    path.chmod(0)
+    keys.client(None)
+    time.sleep(TICK)
+    path.chmod(0o600)
+    assert keys.client(f"Bearer {B}") == "search" and keys.client(f"Bearer {A}") is None
+
+
+def test_a_file_changed_with_its_old_time_and_size_is_read_again(tmp_path):
+    clock = iter(range(0, 1000, 10)).__next__
+    path = tmp_path / "keys"
+    path.write_text(f"shop:{A}")
+    before = path.stat()
+    keys = Keys("", str(path), clock=clock)
+    time.sleep(TICK)
+    path.write_text(f"shop:{B}")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))  # as cp -p and rsync -t do
+    assert keys.client(f"Bearer {B}") == "shop" and keys.client(f"Bearer {A}") is None

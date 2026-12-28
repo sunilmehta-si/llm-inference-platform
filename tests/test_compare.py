@@ -34,3 +34,19 @@ def test_lower_is_better_for_time(tmp_path):
     path = tmp_path / "after.json"
     path.write_text(json.dumps({**after, "hardware": {}}))
     assert "differ in hardware" in command(PATHS[0], str(path)).stderr
+
+
+def test_a_pace_of_zero_is_compared_not_left_out():
+    # Every token at once, as behind a proxy that buffers the stream: a measurement, not a gap.
+    name = "seconds_per_output_token_p50"
+    before, after = recorded()[0], recorded()[0]
+
+    def row(old, new):
+        before["summary"][name], after["summary"][name] = old, new
+        return [line for line in compare(before, after).splitlines() if "per output token" in line]
+
+    title = "| Time per output token p50 (ms) "
+    assert row(0.0, 0.03) == [title + "| 0.0 | 30.0 | worse |"]
+    assert row(0.03, 0.0) == [title + "| 30.0 | 0.0 | -100.0% better |"]
+    assert row(0.0, 0.0) == [title + "| 0.0 | 0.0 | same |"]
+    assert row(None, 0.03) == row(0.03, None) == []

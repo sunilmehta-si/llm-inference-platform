@@ -42,16 +42,17 @@ def until(condition, seconds=5):
         time.sleep(0.01)
 
 
-def raw_request(client, body):
-    """Send a chat request on a bare socket and return it, to read or drop as the test likes."""
-    data = json.dumps(body).encode()
+def raw_request(client, *bodies):
+    """Send chat requests on a bare socket and return it, to read or drop as the test likes."""
     connection = socket.create_connection((client.base_url.host, client.base_url.port))
-    head = (
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: gateway\r\n"
-        f"Authorization: {HEADERS['Authorization']}\r\n"
-        f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n"
-    )
-    connection.sendall(head.encode() + data)
+    for body in bodies:
+        data = json.dumps(body).encode()
+        head = (
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: gateway\r\n"
+            f"Authorization: {HEADERS['Authorization']}\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n"
+        )
+        connection.sendall(head.encode() + data)
     return connection
 
 
@@ -100,6 +101,19 @@ def test_a_client_that_stops_reading_loses_its_slot_at_the_deadline():
         until(lambda: metric(client, "llm_inflight") == 1)
         until(lambda: metric(client, "llm_inflight") == 0)
         until(lambda: engine.stats["running"] == 0)
+        assert metric(client, 'llm_requests_total{outcome="cancelled"}') == 1
+        connection.close()
+
+
+def test_a_stream_whose_headers_cannot_be_sent_loses_its_slot_at_the_deadline_too():
+    # A second request behind an answer the client never reads: the first one fills the buffers, so
+    # the stream did not begin, and with it neither the deadline nor the code that frees the slot.
+    big = {**PAYLOAD, "messages": [{"role": "user", "content": "x" * 30000}], "max_tokens": 2000}
+    with running(repeat=600, max_output_tokens=2000, request_timeout=1) as (client, engine):
+        connection = raw_request(client, big, STREAM)
+        until(lambda: engine.stats["requests"] == 2)
+        assert metric(client, "llm_inflight") == 1
+        until(lambda: metric(client, "llm_inflight") == 0, seconds=3)
         assert metric(client, 'llm_requests_total{outcome="cancelled"}') == 1
         connection.close()
 

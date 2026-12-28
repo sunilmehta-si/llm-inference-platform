@@ -5,7 +5,8 @@ import time
 
 import httpx
 import pytest
-from support import HEADERS, HELLO, PAYLOAD, STREAM, chat, metric, serve, sse
+from support import HEADERS, HELLO, PAYLOAD, STREAM, aserve, chat, metric, serve, sse
+from test_server import raw_request, running, until
 
 from gateway.admission import Admission, Rejected
 
@@ -100,6 +101,19 @@ def test_a_token_budget_is_charged_afterwards_and_waited_out():
     admission.enter("shop")
 
 
+def test_a_long_request_is_charged_to_a_budget_that_was_already_full():
+    # The minute it ran for was credited after its cost was taken off, so the budget it had left
+    # unused paid for it: 500 of 1,000 tokens spent, and still 1,000 to spend.
+    clock = Clock()
+    admission = Admission(max_inflight=100, per_minute=600, tokens=1000, clock=clock)
+    admission.enter("shop")
+    clock.now += 60
+    admission.spend("shop", 500)
+    admission.enter("shop")
+    admission.spend("shop", 500)
+    assert refusal(admission, "shop")[0] == "tokens"
+
+
 def test_tokens_are_charged_for_both_kinds_of_answer():
     for body in (PAYLOAD, STREAM):
         with serve(tokens_per_minute=8) as c:  # the backend reports 7 + 2
@@ -123,6 +137,34 @@ def test_a_stream_that_ends_without_usage_is_charged_its_max_tokens():
 def test_a_request_the_model_server_refused_costs_no_tokens():
     with serve(lambda r: httpx.Response(400), tokens_per_minute=40) as c:
         assert [chat(c, {**PAYLOAD, "max_tokens": 50}).status_code for _ in range(2)] == [400, 400]
+
+
+async def test_an_answer_nobody_waited_for_is_charged_its_max_tokens():
+    # An answer that is not streamed comes with its headers when it is complete. Whoever hung up,
+    # or ran out of time, before that was charged nothing for what the engine had been doing.
+    async def slow(request):
+        await asyncio.sleep(5)
+
+    body = {**PAYLOAD, "max_tokens": 50}
+    async with aserve(slow, tokens_per_minute=40, request_timeout=0.05) as c:
+        assert (await chat(c, body)).status_code == 504
+        assert (await chat(c, body)).json()["error"]["code"] == "token_budget"
+    with running(delay=0.05, tokens_per_minute=40) as (client, engine):
+        long = {**body, "messages": [{"role": "user", "content": "word " * 60}]}
+        connection = raw_request(client, long)
+        until(lambda: engine.stats["requests"] == 1)
+        connection.close()
+        until(lambda: metric(client, 'llm_requests_total{outcome="cancelled"}') == 1)
+        refused = chat(client, long)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (429, "token_budget")
+
+
+def test_an_engine_that_was_never_reached_costs_no_tokens():
+    def unreachable(request):
+        raise httpx.ConnectTimeout("no answer")
+
+    with serve(unreachable, tokens_per_minute=40) as c:
+        assert [chat(c, {**PAYLOAD, "max_tokens": 50}).status_code for _ in range(2)] == [504, 504]
 
 
 async def line_up(admission, *clients, seconds=5):

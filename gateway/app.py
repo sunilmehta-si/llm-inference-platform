@@ -23,7 +23,7 @@ from gateway.config import Settings
 from gateway.errors import HANDLERS, ApiError, http_error, invalid_request
 from gateway.errors import body as error_body
 from gateway.keys import Keys
-from gateway.protocol import StreamMonitor, as_dict, as_list, reported
+from gateway.protocol import StreamMonitor, as_dict, as_list, decoded, reported
 from gateway.telemetry import Call, Telemetry, log_to_stderr
 
 # The backend's answers that are about the request or the moment, not about a fault. Its 401, 403
@@ -151,15 +151,20 @@ class BodyLimit:
 class JsonBody(Request):
     """A body that json.loads gives up on in its own way is not valid JSON either.
 
-    Text that is not UTF-8 and brackets nested deeper than Python follows them are no
-    JSONDecodeError, so FastAPI answered them with a 400 of its own, which no metric counted.
+    Text that is not UTF-8, brackets nested deeper than Python follows them and a number of more
+    digits than it converts are no JSONDecodeError, so FastAPI answered them with a 400 of its own,
+    which no metric counted.
     """
 
     async def json(self):
         try:
             return await super().json()
-        except (UnicodeDecodeError, RecursionError):
-            raise json.JSONDecodeError("Not UTF-8, or nested too deep", "", 0) from None
+        except json.JSONDecodeError:
+            raise
+        except (ValueError, RecursionError):
+            raise json.JSONDecodeError(
+                "Not UTF-8, nested too deep, or too long a number", "", 0
+            ) from None
 
 
 class JsonRoute(APIRoute):
@@ -235,6 +240,33 @@ async def unless_client_leaves(request: Request, work):
         working.cancel()
         gone.cancel()
         await asyncio.gather(working, gone, return_exceptions=True)
+
+
+class SlotStream(StreamingResponse):
+    """A stream that holds a slot, given back with `close` however it ends.
+
+    Its generator keeps the deadline and calls `close` too, but only once it has begun, and that is
+    after the headers: a client that does not read, or has left, can keep them from being sent.
+    """
+
+    def __init__(self, content, remaining, close, **options):
+        super().__init__(content, **options)
+        self.remaining, self.close = remaining, close
+
+    async def __call__(self, scope, receive, send):
+        async def send_in_time(message):
+            if message["type"] != "http.response.start":
+                return await send(message)
+            async with asyncio.timeout(self.remaining()):
+                await send(message)
+
+        try:
+            await super().__call__(scope, receive, send_in_time)
+        except TimeoutError:
+            pass  # nothing was sent, and nothing can be
+        finally:
+            await self.body_iterator.aclose()
+            await self.close()
 
 
 def create_app(settings: Settings | None = None, transport=None):
@@ -357,7 +389,7 @@ def create_app(settings: Settings | None = None, transport=None):
         try:
             response = await client.get("/v1/models", timeout=5)
             response.raise_for_status()
-            served = as_list(as_dict(response.json()).get("data"))
+            served = as_list(as_dict(decoded(response.content)).get("data"))
         except (httpx.HTTPError, ValueError):
             return "backend_unavailable"
         known = any(as_dict(model).get("id") == settings.model for model in served)
@@ -415,7 +447,8 @@ def create_app(settings: Settings | None = None, transport=None):
             return Response(status_code=499)
         upstream = None
         owns_slot = True
-        generating = False  # the model server accepted the request and is producing an answer
+        finished = False
+        generating = False  # the model server may have worked on it, counted or not
 
         def remaining() -> float:
             """One deadline from arrival to the last byte, the wait for a slot included."""
@@ -423,6 +456,10 @@ def create_app(settings: Settings | None = None, transport=None):
 
         async def finish():
             """Give the slot back and record the outcome, whatever became of the upstream."""
+            nonlocal finished
+            if finished:
+                return
+            finished = True
             try:
                 if upstream is not None:
                     await upstream.aclose()
@@ -466,7 +503,7 @@ def create_app(settings: Settings | None = None, transport=None):
                 generating = True
                 if not body.stream:
                     raw = await unless_client_leaves(request, upstream.aread())
-                    result = json.loads(raw)
+                    result = decoded(raw)
                     if as_dict(result).get("error") or not as_list(as_dict(result).get("choices")):
                         raise ValueError("Invalid backend response")
                     call.prompt_tokens = reported(result, "prompt_tokens")
@@ -477,7 +514,6 @@ def create_app(settings: Settings | None = None, transport=None):
                 raise ValueError("Backend did not return SSE")
 
             async def stream():
-                call.outcome = "cancelled"
                 wants_usage = bool((body.stream_options or {}).get("include_usage"))
                 monitor = StreamMonitor(keep_usage=wants_usage)
                 try:
@@ -503,8 +539,11 @@ def create_app(settings: Settings | None = None, transport=None):
                     await finish()
 
             owns_slot = False
-            return StreamingResponse(
+            call.outcome = "cancelled"  # unless the stream comes to its end
+            return SlotStream(
                 stream(),
+                remaining,
+                finish,
                 media_type="text/event-stream",
                 headers={
                     "Cache-Control": "no-cache",
@@ -512,12 +551,15 @@ def create_app(settings: Settings | None = None, transport=None):
                 },
             )
         except (TimeoutError, httpx.TimeoutException) as error:
+            generating = not isinstance(error, httpx.ConnectTimeout)
             call.failed(error)
             raise ApiError(504, "model_server_timeout", "Backend request timed out") from None
         except (httpx.HTTPError, ValueError) as error:
             call.failed(error)
             raise ApiError(502, "model_server_error", "Backend request failed") from None
         except ClientGone:
+            # A plain answer's headers come only when it is complete: until then, work was going on.
+            generating = True
             call.outcome = "cancelled"
             return Response(status_code=499)  # nginx's number for this; nobody is there to read it
         except asyncio.CancelledError:

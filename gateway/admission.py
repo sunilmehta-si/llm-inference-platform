@@ -116,4 +116,7 @@ class Admission:
     def spend(self, client: str, tokens: int):
         """Charge what a request turned out to cost. A big one leaves a debt to wait out."""
         if client in self.tokens:
+            # What it gained while the request ran comes first: the rest of a full budget is lost,
+            # not kept to pay for this.
+            self.tokens[client].refill()
             self.tokens[client].level -= tokens

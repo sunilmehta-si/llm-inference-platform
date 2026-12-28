@@ -4,13 +4,31 @@ import json
 from pathlib import Path
 
 from scripts.report import ROOT as BENCHMARKS
-from scripts.report import line_table, recorded, table
+from scripts.report import document, line_table, recorded
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_the_published_table_is_generated_from_the_raw_reports():
-    assert table(recorded()) in (ROOT / "benchmarks/README.md").read_text()
+def test_the_published_page_is_generated_from_the_raw_reports():
+    assert document(recorded()) == (ROOT / "benchmarks/README.md").read_text()
+
+
+def test_a_new_recording_is_not_described_as_the_first_one():
+    # make report wrote the date, the machine and "All 24 measured requests completed" of the run
+    # of October over the numbers of whatever run it was given.
+    one, four = recorded()
+    four["timestamp_utc"] = "2027-01-02T03:04:05+00:00"
+    four["summary"]["successful_requests"] = 9
+    for report in (one, four):
+        report["hardware"] |= {"os": "macOS-28.1-arm64", "chip": "Apple M7", "memory_bytes": 2**36}
+        report["configuration"]["max_tokens"] = 256
+    text = document([one, four])
+    assert text.startswith("# Measured GPU inference on Apple M7\n")
+    assert (
+        "on 6 October 2026 and 2 January 2027 with **64 GiB unified memory** and macOS 28.1."
+        in text
+    )
+    assert "limit of 256 tokens. 21 of 24 measured requests completed." in text
 
 
 def test_the_readme_quotes_the_raw_reports():
