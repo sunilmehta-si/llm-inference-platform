@@ -1,10 +1,27 @@
 """What a client sees of a stream, and what the metrics say, when the backend misbehaves."""
 
+import asyncio
 import json
 
 import httpx
 import pytest
-from support import DONE, HELLO, ROLE, STREAM, USAGE, chat, event, metric, serve, sse
+from support import (
+    DONE,
+    HEADERS,
+    HELLO,
+    ROLE,
+    STREAM,
+    USAGE,
+    backend,
+    chat,
+    event,
+    metric,
+    serve,
+    settings,
+    sse,
+)
+
+from gateway.app import create_app
 
 DEEP = b"[" * 200_000 + b"]" * 200_000  # json.loads gives up on it with a RecursionError
 
@@ -106,3 +123,41 @@ def test_a_done_that_never_reached_the_client_is_still_sent():
     with serve(lambda r: sse(HELLO, DONE + b"data: {broken\n\n")) as c:
         got = events(chat(c, STREAM).text)
         assert got[-1] == "[DONE]" and "Backend stream failed" in got[-2]
+
+
+async def test_a_client_that_leaves_before_the_headers_are_out_gives_its_slot_back():
+    # The generator that frees the slot had not begun then, and one that never begins never ends.
+    app = create_app(settings(max_inflight=1), httpx.MockTransport(backend))
+    begun = asyncio.Event()
+    request = [{"type": "http.request", "body": json.dumps(STREAM).encode()}]
+
+    async def receive():
+        if request:
+            return request.pop()
+        await begun.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        begun.set()
+        await asyncio.sleep(1)  # the connection's buffer is full
+
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "path": "/v1/chat/completions",
+        "query_string": b"",
+        "headers": [
+            (b"authorization", HEADERS["Authorization"].encode()),
+            (b"content-type", b"application/json"),
+        ],
+    }
+    async with app.router.lifespan_context(app):
+        await app(scope, receive, send)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as c:
+            text = (await c.get("/metrics")).text
+            assert "llm_inflight 0.0" in text
+            assert 'llm_requests_total{outcome="cancelled"} 1.0' in text
+            assert (await chat(c, STREAM)).status_code == 200

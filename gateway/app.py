@@ -242,6 +242,33 @@ async def unless_client_leaves(request: Request, work):
         await asyncio.gather(working, gone, return_exceptions=True)
 
 
+class SlotStream(StreamingResponse):
+    """A stream that holds a slot, given back with `close` however it ends.
+
+    Its generator keeps the deadline and calls `close` too, but only once it has begun, and that is
+    after the headers: a client that does not read, or has left, can keep them from being sent.
+    """
+
+    def __init__(self, content, remaining, close, **options):
+        super().__init__(content, **options)
+        self.remaining, self.close = remaining, close
+
+    async def __call__(self, scope, receive, send):
+        async def send_in_time(message):
+            if message["type"] != "http.response.start":
+                return await send(message)
+            async with asyncio.timeout(self.remaining()):
+                await send(message)
+
+        try:
+            await super().__call__(scope, receive, send_in_time)
+        except TimeoutError:
+            pass  # nothing was sent, and nothing can be
+        finally:
+            await self.body_iterator.aclose()
+            await self.close()
+
+
 def create_app(settings: Settings | None = None, transport=None):
     settings = settings or Settings.from_env()
     telemetry = Telemetry()
@@ -420,6 +447,7 @@ def create_app(settings: Settings | None = None, transport=None):
             return Response(status_code=499)
         upstream = None
         owns_slot = True
+        finished = False
         generating = False  # the model server may have worked on it, counted or not
 
         def remaining() -> float:
@@ -428,6 +456,10 @@ def create_app(settings: Settings | None = None, transport=None):
 
         async def finish():
             """Give the slot back and record the outcome, whatever became of the upstream."""
+            nonlocal finished
+            if finished:
+                return
+            finished = True
             try:
                 if upstream is not None:
                     await upstream.aclose()
@@ -482,7 +514,6 @@ def create_app(settings: Settings | None = None, transport=None):
                 raise ValueError("Backend did not return SSE")
 
             async def stream():
-                call.outcome = "cancelled"
                 wants_usage = bool((body.stream_options or {}).get("include_usage"))
                 monitor = StreamMonitor(keep_usage=wants_usage)
                 try:
@@ -508,8 +539,11 @@ def create_app(settings: Settings | None = None, transport=None):
                     await finish()
 
             owns_slot = False
-            return StreamingResponse(
+            call.outcome = "cancelled"  # unless the stream comes to its end
+            return SlotStream(
                 stream(),
+                remaining,
+                finish,
                 media_type="text/event-stream",
                 headers={
                     "Cache-Control": "no-cache",
