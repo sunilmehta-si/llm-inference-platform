@@ -100,6 +100,19 @@ def test_a_token_budget_is_charged_afterwards_and_waited_out():
     admission.enter("shop")
 
 
+def test_a_long_request_is_charged_to_a_budget_that_was_already_full():
+    # The minute it ran for was credited after its cost was taken off, so the budget it had left
+    # unused paid for it: 500 of 1,000 tokens spent, and still 1,000 to spend.
+    clock = Clock()
+    admission = Admission(max_inflight=100, per_minute=600, tokens=1000, clock=clock)
+    admission.enter("shop")
+    clock.now += 60
+    admission.spend("shop", 500)
+    admission.enter("shop")
+    admission.spend("shop", 500)
+    assert refusal(admission, "shop")[0] == "tokens"
+
+
 def test_tokens_are_charged_for_both_kinds_of_answer():
     for body in (PAYLOAD, STREAM):
         with serve(tokens_per_minute=8) as c:  # the backend reports 7 + 2
