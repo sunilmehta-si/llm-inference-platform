@@ -1,6 +1,7 @@
 """Generate the benchmark comparison from raw JSON, without invented observations."""
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "benchmarks"
@@ -16,6 +17,9 @@ def recorded():
     for field in ("model", "model_revision", "backend", "hardware"):
         if reports[0][field] != reports[1][field]:
             raise SystemExit(f"Cannot compare runs with different {field}")
+    first, second = ({**report["configuration"], "concurrency": None} for report in reports)
+    if first != second:
+        raise SystemExit("Cannot compare runs whose configuration differs in more than concurrency")
     return reports
 
 
@@ -55,6 +59,59 @@ def line_table() -> str:
     return "\n".join(lines)
 
 
+def document(reports) -> str:
+    """benchmarks/README.md: what the reports say of themselves is read from them, never typed."""
+    hardware, setup = reports[0]["hardware"], reports[0]["configuration"]
+    memory, system = int(hardware["memory_bytes"]) / 2**30, hardware["os"].split("-")[1]
+    times = [datetime.fromisoformat(report["timestamp_utc"]) for report in reports]
+    days = dict.fromkeys(f"{time.day} {time:%B %Y}" for time in times)
+    done = sum(report["summary"]["successful_requests"] for report in reports)
+    total = sum(report["configuration"]["requests"] for report in reports)
+    asked, warmup, limit = (setup[k] for k in ("requests", "warmup_requests", "max_tokens"))
+    completed = f"All {total}" if done == total else f"{done} of {total}"
+    header = f"""# Measured GPU inference on {hardware["chip"]}
+
+Recorded on {" and ".join(days)} with **{memory:g} GiB unified memory** and macOS {system}.
+Engine: `{reports[0]["backend"]}`. Model: `{reports[0]["model"]}`.
+Checkpoint revision: `{reports[0]["model_revision"]}`.
+
+![Measured throughput and first-token latency](comparison.png)
+
+"""
+    return (
+        header
+        + table(reports)
+        + f"""
+
+Both runs use {asked} measured requests, {warmup} warmup requests, the same four short prompts,
+temperature zero, and an output limit of {limit} tokens. {completed} measured requests completed.
+"""
+        + """\
+Engine settings: context 4096, maximum four sequences, chunked prefill 2048, prefix caching
+enabled, and the observed default GPU memory utilization setting of 0.92.
+
+**Interpretation:** four concurrent requests increase aggregate throughput, while individual
+requests take longer and first-token tail latency rises. This is a throughput/latency tradeoff,
+not an across-the-board performance improvement. The small sample and repeated prompts do not
+establish production capacity, an SLA, or cold-start behavior.
+
+GPU execution was confirmed by engine startup: MLX `Device(gpu, 0)`, PyTorch `mps`, native
+paged-attention Metal kernels, and M5 NAX prefill attention kernels. A `+cpu` package suffix or
+CPU-named bookkeeping field in vLLM does not identify this plugin's actual compute backend.
+
+Raw observations: [concurrency 1](mac-concurrency-1.json), [concurrency 4](mac-concurrency-4.json).
+See [measurement methodology](../docs/benchmarking.md) for metric definitions and limitations.
+
+Recreate the chart after installing the optional reporting dependency:
+
+```bash
+.venv/bin/python -m pip install -e '.[report]'
+make report
+```
+"""
+    )
+
+
 def main():
     import matplotlib
 
@@ -82,50 +139,11 @@ def main():
         ax.grid(axis="y", alpha=0.15)
         ax.spines[["top", "right"]].set_visible(False)
         ax.bar_label(bars, labels=[f"{v:.1f}" for v in values], padding=6, fontsize=11)
-    fig.suptitle("Apple M5 Pro / Qwen2.5 7B / 4-bit / vLLM-Metal", fontsize=15)
+    fig.suptitle(f"{reports[0]['hardware']['chip']} / Qwen2.5 7B / 4-bit / vLLM-Metal", fontsize=15)
     fig.savefig(ROOT / "comparison.png", dpi=180)
     fig.savefig(ROOT / "comparison.svg")
     plt.close(fig)
-    header = f"""# Measured GPU inference on Apple M5 Pro
-
-Recorded on 6 October 2026 with **48 GiB unified memory** and macOS 27.0.1.
-Engine: `{reports[0]["backend"]}`. Model: `{reports[0]["model"]}`.
-Checkpoint revision: `{reports[0]["model_revision"]}`.
-
-![Measured throughput and first-token latency](comparison.png)
-
-"""
-    text = (
-        header
-        + table(reports)
-        + """
-
-Both runs use 12 measured requests, two warmup requests, the same four short prompts,
-temperature zero, and an output limit of 128 tokens. All 24 measured requests completed.
-Engine settings: context 4096, maximum four sequences, chunked prefill 2048, prefix caching
-enabled, and the observed default GPU memory utilization setting of 0.92.
-
-**Interpretation:** four concurrent requests increase aggregate throughput, while individual
-requests take longer and first-token tail latency rises. This is a throughput/latency tradeoff,
-not an across-the-board performance improvement. The small sample and repeated prompts do not
-establish production capacity, an SLA, or cold-start behavior.
-
-GPU execution was confirmed by engine startup: MLX `Device(gpu, 0)`, PyTorch `mps`, native
-paged-attention Metal kernels, and M5 NAX prefill attention kernels. A `+cpu` package suffix or
-CPU-named bookkeeping field in vLLM does not identify this plugin's actual compute backend.
-
-Raw observations: [concurrency 1](mac-concurrency-1.json), [concurrency 4](mac-concurrency-4.json).
-See [measurement methodology](../docs/benchmarking.md) for metric definitions and limitations.
-
-Recreate the chart after installing the optional reporting dependency:
-
-```bash
-.venv/bin/python -m pip install -e '.[report]'
-make report
-```
-"""
-    )
-    (ROOT / "README.md").write_text(text)
+    (ROOT / "README.md").write_text(document(reports))
     print("Generated benchmark table, PNG, and SVG from the two raw reports")
 
 

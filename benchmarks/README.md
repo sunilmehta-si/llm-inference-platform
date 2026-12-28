@@ -11,7 +11,7 @@ Checkpoint revision: `c26a38f6a37d0a51b4e9a1eb3026530fa35d9fed`.
 | 1 | 12/12 | 40.29 | 91.5 | 141.1 | 3.28 |
 | 4 | 12/12 | 60.07 | 273.2 | 2933.2 | 9.70 |
 
-Both runs use 12 measured requests, two warmup requests, the same four short prompts,
+Both runs use 12 measured requests, 2 warmup requests, the same four short prompts,
 temperature zero, and an output limit of 128 tokens. All 24 measured requests completed.
 Engine settings: context 4096, maximum four sequences, chunked prefill 2048, prefix caching
 enabled, and the observed default GPU memory utilization setting of 0.92.
