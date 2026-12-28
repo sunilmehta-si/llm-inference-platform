@@ -79,6 +79,20 @@ def test_an_open_loop_run_does_not_wait_and_so_finds_the_limit(tmp_path):
     assert configuration["concurrency"] is None and configuration["arrival_rate_per_second"] == 50
 
 
+@pytest.mark.parametrize("option", ["--rate", "--timeout"])
+@pytest.mark.parametrize("value", ["inf", "nan", "0"])
+def test_a_number_no_run_can_have_is_refused_before_anything_is_sent(tmp_path, option, value):
+    # vLLM's own benchmark takes a rate of inf; here it ended up in the report as Infinity, which
+    # is not JSON.
+    output = tmp_path / "r.json"
+    command = [sys.executable, "-m", "scripts.benchmark", "--model", MODEL, "--backend", "stub"]
+    command += ["--url", "http://127.0.0.1:9", "--warmup", "0", "--output", str(output)]
+    env = {**os.environ, "GATEWAY_API_KEY": KEY}
+    run = subprocess.run([*command, option, value], env=env, capture_output=True, text=True)
+    assert run.returncode == 2 and option.strip("-") in run.stderr.splitlines()[-1]
+    assert not output.exists()
+
+
 def test_no_key_in_the_report(tmp_path):
     with running() as (client, _):
         run, _ = benchmark(str(client.base_url), tmp_path / "r.json", "--requests", "1")
