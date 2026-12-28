@@ -23,7 +23,7 @@ from gateway.config import Settings
 from gateway.errors import HANDLERS, ApiError, http_error, invalid_request
 from gateway.errors import body as error_body
 from gateway.keys import Keys
-from gateway.protocol import StreamMonitor, as_dict, as_list, reported
+from gateway.protocol import StreamMonitor, as_dict, as_list, decoded, reported
 from gateway.telemetry import Call, Telemetry, log_to_stderr
 
 # The backend's answers that are about the request or the moment, not about a fault. Its 401, 403
@@ -362,7 +362,7 @@ def create_app(settings: Settings | None = None, transport=None):
         try:
             response = await client.get("/v1/models", timeout=5)
             response.raise_for_status()
-            served = as_list(as_dict(response.json()).get("data"))
+            served = as_list(as_dict(decoded(response.content)).get("data"))
         except (httpx.HTTPError, ValueError):
             return "backend_unavailable"
         known = any(as_dict(model).get("id") == settings.model for model in served)
@@ -471,7 +471,7 @@ def create_app(settings: Settings | None = None, transport=None):
                 generating = True
                 if not body.stream:
                     raw = await unless_client_leaves(request, upstream.aread())
-                    result = json.loads(raw)
+                    result = decoded(raw)
                     if as_dict(result).get("error") or not as_list(as_dict(result).get("choices")):
                         raise ValueError("Invalid backend response")
                     call.prompt_tokens = reported(result, "prompt_tokens")

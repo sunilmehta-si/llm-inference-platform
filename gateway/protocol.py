@@ -1,6 +1,14 @@
 import json
 
 
+def decoded(data: bytes):
+    """The model server's JSON. Whatever is wrong with it is a ValueError, also nesting too deep."""
+    try:
+        return json.loads(data)
+    except RecursionError:
+        raise ValueError("JSON nested too deep") from None
+
+
 def as_dict(value) -> dict:
     return value if isinstance(value, dict) else {}
 
@@ -66,7 +74,7 @@ class StreamMonitor:
         if data == b"[DONE]":
             self.done = True
         elif data:
-            message = json.loads(data)
+            message = decoded(data)
             if not isinstance(message, dict):
                 raise ValueError("Upstream SSE message is not an object")
             self.inspect(message)

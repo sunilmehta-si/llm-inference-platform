@@ -6,8 +6,18 @@ import httpx
 import pytest
 from support import DONE, HELLO, ROLE, STREAM, USAGE, chat, event, metric, serve, sse
 
+DEEP = b"[" * 200_000 + b"]" * 200_000  # json.loads gives up on it with a RecursionError
 
-@pytest.mark.parametrize("data", [b"data: not json\n\n", b"data: [1]\n\n", b"data: 3\n\n"])
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"data: not json\n\n",
+        b"data: [1]\n\n",
+        b"data: 3\n\n",
+        pytest.param(b"data: " + DEEP + b"\n\n", id="deep"),
+    ],
+)
 def test_a_malformed_event_is_a_backend_error_not_a_client_cancel(data):
     with serve(lambda r: sse(ROLE, HELLO, data, DONE)) as c:
         text = chat(c, STREAM).text

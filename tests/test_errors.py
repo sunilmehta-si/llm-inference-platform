@@ -14,6 +14,19 @@ def test_json_that_is_not_a_completion_is_a_502(body):
         assert metric(c, 'llm_requests_total{outcome="error"}') == 1
 
 
+def test_json_nested_too_deep_to_read_is_a_502_and_not_ready():
+    # A RecursionError, which is no ValueError: both were a plain-text 500 of the web server.
+    with serve(lambda r: httpx.Response(200, text='{"data": ' + "[" * 200_000)) as c:
+        response = chat(c)
+        assert (response.status_code, response.json()["error"]["code"]) == (
+            502,
+            "model_server_error",
+        )
+        assert metric(c, 'llm_backend_errors_total{reason="bad_response"}') == 1
+        ready = c.get("/readyz")
+        assert (ready.status_code, ready.json()) == (503, {"status": "backend_unavailable"})
+
+
 @pytest.mark.parametrize("usage", ["null", "[]", '{"completion_tokens": "9"}', "4"])
 def test_odd_usage_does_not_lose_the_answer(usage):
     body = '{"choices": [{"message": {"content": "hi"}}], "usage": ' + usage + "}"
