@@ -151,15 +151,20 @@ class BodyLimit:
 class JsonBody(Request):
     """A body that json.loads gives up on in its own way is not valid JSON either.
 
-    Text that is not UTF-8 and brackets nested deeper than Python follows them are no
-    JSONDecodeError, so FastAPI answered them with a 400 of its own, which no metric counted.
+    Text that is not UTF-8, brackets nested deeper than Python follows them and a number of more
+    digits than it converts are no JSONDecodeError, so FastAPI answered them with a 400 of its own,
+    which no metric counted.
     """
 
     async def json(self):
         try:
             return await super().json()
-        except (UnicodeDecodeError, RecursionError):
-            raise json.JSONDecodeError("Not UTF-8, or nested too deep", "", 0) from None
+        except json.JSONDecodeError:
+            raise
+        except (ValueError, RecursionError):
+            raise json.JSONDecodeError(
+                "Not UTF-8, nested too deep, or too long a number", "", 0
+            ) from None
 
 
 class JsonRoute(APIRoute):

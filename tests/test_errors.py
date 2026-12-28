@@ -110,11 +110,17 @@ def test_a_bad_stop_is_told_what_is_wrong_with_it_in_either_form(stop, where, pr
         assert problem in error["message"]
 
 
-# The last two are what json.loads gives up on in its own way: text that is not UTF-8 (here
-# Latin-1), and brackets nested deeper than Python follows them.
+# The last three are what json.loads gives up on in its own way: text that is not UTF-8 (here
+# Latin-1), brackets nested deeper than Python follows them, and a number of more than 4,300 digits.
 @pytest.mark.parametrize(
     "raw",
-    [b"{bad", b'{"model": "x",}', b'{"model": "caf\xe9"}', pytest.param(b"[" * 60000, id="deep")],
+    [
+        b"{bad",
+        b'{"model": "x",}',
+        b'{"model": "caf\xe9"}',
+        pytest.param(b"[" * 60000, id="deep"),
+        pytest.param(b'{"seed": ' + b"9" * 5000 + b"}", id="long number"),
+    ],
 )
 def test_a_body_that_is_not_json_is_named_as_such(raw):
     with serve() as c:
