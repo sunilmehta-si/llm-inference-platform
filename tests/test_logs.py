@@ -2,9 +2,12 @@
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 from support import HEADERS, KEY, PAYLOAD, STREAM, backend, chat, serve
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -29,6 +32,15 @@ def test_a_request_leaves_one_line(lines):
         "completion_tokens": 2,
     }
     assert stream["mode"] == "stream" and 0 <= stream["ttft_seconds"] <= stream["seconds"]
+
+
+def test_a_request_that_was_not_admitted_leaves_none_as_the_documents_say(lines):
+    with serve(requests_per_minute=1) as c:
+        codes = [chat(c, headers=h).status_code for h in ({}, HEADERS, HEADERS)]
+    assert codes == [401, 200, 429] and len(lines()) == 1
+    for name in ("README.md", "docs/architecture.md"):
+        text = " ".join((ROOT / name).read_text().split())
+        assert "one JSON line per admitted request" in text, name
 
 
 def test_no_prompt_answer_key_or_user_is_logged(caplog):

@@ -122,7 +122,8 @@ under `gateway.env`, except those the chart has its own values for, such as `gat
 the chart sets both, to match its probes and Service.
 
 Every response carries an `X-Request-ID`, the client's own if it sent one. The gateway logs one JSON line per
-request with that id, the client's name, outcome, time and tokens, and never a prompt, an answer or a key.
+admitted request with that id, the client's name, outcome, time and tokens, and never a prompt, an answer or
+a key. One it turned away, with a 401 or a 429 for example, has no line; `llm_rejected_total` counts it by reason.
 
 ## Measure inference
 
