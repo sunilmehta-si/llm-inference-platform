@@ -67,11 +67,11 @@ $("chat-form").addEventListener("submit", async (event) => {
   if (!key) { showError("Paste the gateway API key from your local .env file first."); $("api-key").focus(); return; }
   if (history.length >= 62) { showError("Clear this conversation before sending more messages."); return; }
   showError(""); busy(true);
+  controller = new AbortController();  // before the key check, during which Stop is already there
   if (!(await checkKey())) { busy(false); return; }
   addMessage("user", prompt); $("prompt").value = "";
   const answer = addMessage("assistant", "Waiting for the model…");
   const start = performance.now(); let first = null, text = "", usage = null, done = false;
-  controller = new AbortController();
   let reader;
   try {
     const response = await fetch("/v1/chat/completions", {

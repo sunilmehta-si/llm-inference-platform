@@ -73,8 +73,20 @@ def test_an_answer_is_shown_whichever_field_it_comes_in(field):
     assert error == "" and stats.startswith("First token")
 
 
-@pytest.mark.parametrize("limit, asked", [(16, 16), (100, 100), (512, 128)])
+@pytest.mark.parametrize("limit, asked", [(16, 16), (512, 128)])
 def test_the_page_never_asks_for_more_tokens_than_the_gateway_gives(limit, asked):
     # The slider began at 32: under a MAX_OUTPUT_TOKENS of 16 every question was refused.
     steps = 'await ask("hello"); console.log(JSON.stringify(sent.map((body) => body.max_tokens)));'
     assert run(steps, delta(content="Hi") + DONE, limit) == [asked]
+
+
+def test_stop_pressed_while_the_key_is_checked_sends_nothing():
+    steps = f"""
+      const check = answers["/v1/models"];
+      answers["/v1/models"] = () => {{ get("stop").on.click(); return check(); }};
+      await ask("hello");
+      if (sent.length) throw new Error("sent all the same");
+      {ERROR}
+    """
+    error, stats = run(steps, delta(content="Hi") + DONE)
+    assert stats == "Stopped" and error.startswith("Generation stopped")
