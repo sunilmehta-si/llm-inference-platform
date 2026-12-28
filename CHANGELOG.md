@@ -22,6 +22,10 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - A start stops on a `GATEWAY_API_KEY` that is also a named client's key in `API_KEYS_FILE` (that client was
   `default` in the log and in its limits), and on a `BACKEND_URL` with a space, tab or line ending in it or with a
   password and no user name.
+- A plain (not streamed) request whose client hangs up, or that runs into the deadline, is charged its `max_tokens`
+  against `TOKENS_PER_MINUTE`, as the runbook says; it was charged nothing.
+- A start stops on a `BACKEND_URL` that the HTTP client cannot use (`http://10.0.0.300`) or that ends in `?` or `#`.
+- `make report` refuses two reports whose settings differ in more than concurrency.
 
 ### Fixed
 - `make engine` stopped at once on macOS's own bash 3.2 unless `MODEL_REVISION` was set.
@@ -49,6 +53,19 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - `llm_requests_total` has every outcome from the start, at 0. A series that first appears at 1 is in no `rate()`,
   so `InferenceRequestFailures` needed one failure more after a start.
 - An `API_KEYS_FILE` that starts with a byte order mark, as Windows tools write it, is read.
+- A long request was credited the time it ran for after it was charged, so it paid for itself out of a full token
+  budget.
+- A stream whose headers could not be sent, to a client that does not read, held its slot past the deadline.
+- The first token of a reasoning model is seen under vLLM's new name for it, `reasoning`, by the gateway, the
+  benchmark and the chat page.
+- A body with a number of thousands of digits is `invalid_json`, or a 401 without a key. An engine's answer nested
+  too deep to read is a 502; it was a plain-text 500.
+- A keys file made readable with chmod, or overwritten by `cp -p`, is reloaded.
+- The chat page works with a `MAX_OUTPUT_TOKENS` under 32, and Stop works while the key is being checked.
+- `make report` takes the date, the machine and how many requests completed from the reports; they were typed in.
+- `scripts.compare` shows a time per token of 0. `scripts.benchmark` refuses `--rate inf` and a `--timeout` that is
+  no number.
+- Docs: a request that was turned away has no line in the log; `llm_rejected_total` counts it.
 
 ## [0.3.0] - 2026-12-16
 
