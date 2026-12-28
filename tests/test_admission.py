@@ -5,7 +5,8 @@ import time
 
 import httpx
 import pytest
-from support import HEADERS, HELLO, PAYLOAD, STREAM, chat, metric, serve, sse
+from support import HEADERS, HELLO, PAYLOAD, STREAM, aserve, chat, metric, serve, sse
+from test_server import raw_request, running, until
 
 from gateway.admission import Admission, Rejected
 
@@ -136,6 +137,34 @@ def test_a_stream_that_ends_without_usage_is_charged_its_max_tokens():
 def test_a_request_the_model_server_refused_costs_no_tokens():
     with serve(lambda r: httpx.Response(400), tokens_per_minute=40) as c:
         assert [chat(c, {**PAYLOAD, "max_tokens": 50}).status_code for _ in range(2)] == [400, 400]
+
+
+async def test_an_answer_nobody_waited_for_is_charged_its_max_tokens():
+    # An answer that is not streamed comes with its headers when it is complete. Whoever hung up,
+    # or ran out of time, before that was charged nothing for what the engine had been doing.
+    async def slow(request):
+        await asyncio.sleep(5)
+
+    body = {**PAYLOAD, "max_tokens": 50}
+    async with aserve(slow, tokens_per_minute=40, request_timeout=0.05) as c:
+        assert (await chat(c, body)).status_code == 504
+        assert (await chat(c, body)).json()["error"]["code"] == "token_budget"
+    with running(delay=0.05, tokens_per_minute=40) as (client, engine):
+        long = {**body, "messages": [{"role": "user", "content": "word " * 60}]}
+        connection = raw_request(client, long)
+        until(lambda: engine.stats["requests"] == 1)
+        connection.close()
+        until(lambda: metric(client, 'llm_requests_total{outcome="cancelled"}') == 1)
+        refused = chat(client, long)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (429, "token_budget")
+
+
+def test_an_engine_that_was_never_reached_costs_no_tokens():
+    def unreachable(request):
+        raise httpx.ConnectTimeout("no answer")
+
+    with serve(unreachable, tokens_per_minute=40) as c:
+        assert [chat(c, {**PAYLOAD, "max_tokens": 50}).status_code for _ in range(2)] == [504, 504]
 
 
 async def line_up(admission, *clients, seconds=5):

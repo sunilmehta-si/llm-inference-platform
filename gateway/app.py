@@ -415,7 +415,7 @@ def create_app(settings: Settings | None = None, transport=None):
             return Response(status_code=499)
         upstream = None
         owns_slot = True
-        generating = False  # the model server accepted the request and is producing an answer
+        generating = False  # the model server may have worked on it, counted or not
 
         def remaining() -> float:
             """One deadline from arrival to the last byte, the wait for a slot included."""
@@ -512,12 +512,15 @@ def create_app(settings: Settings | None = None, transport=None):
                 },
             )
         except (TimeoutError, httpx.TimeoutException) as error:
+            generating = not isinstance(error, httpx.ConnectTimeout)
             call.failed(error)
             raise ApiError(504, "model_server_timeout", "Backend request timed out") from None
         except (httpx.HTTPError, ValueError) as error:
             call.failed(error)
             raise ApiError(502, "model_server_error", "Backend request failed") from None
         except ClientGone:
+            # A plain answer's headers come only when it is complete: until then, work was going on.
+            generating = True
             call.outcome = "cancelled"
             return Response(status_code=499)  # nginx's number for this; nobody is there to read it
         except asyncio.CancelledError:
