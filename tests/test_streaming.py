@@ -118,6 +118,14 @@ def test_a_stream_the_backend_ends_with_an_error_has_one_error_one_done_and_no_e
         assert metric(c, 'llm_requests_total{outcome="error"}') == 1
 
 
+@pytest.mark.parametrize("field", ["content", "reasoning", "reasoning_content"])
+def test_the_first_token_may_be_one_of_reasoning(field):
+    # vLLM renamed reasoning_content to reasoning; both are the model's first output.
+    with serve(lambda r: sse(ROLE, event({"choices": [{"delta": {field: "Hm"}}]}), DONE)) as c:
+        chat(c, STREAM)
+        assert metric(c, "llm_ttft_seconds_count") == 1
+
+
 def test_a_done_that_never_reached_the_client_is_still_sent():
     # [DONE] and a broken event in one chunk: the chunk fails, so none of it was passed on.
     with serve(lambda r: sse(HELLO, DONE + b"data: {broken\n\n")) as c:

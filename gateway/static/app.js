@@ -98,7 +98,7 @@ $("chat-form").addEventListener("submit", async (event) => {
         if (chunk.error) throw new Error(chunk.error.message || "The model stream failed.");
         if (chunk.usage) usage = chunk.usage;
         const delta = chunk.choices?.[0]?.delta;
-        const content = delta?.content || delta?.reasoning_content || "";
+        const content = delta?.content || delta?.reasoning || delta?.reasoning_content || "";
         if (content) {
           first ??= (performance.now() - start) / 1000; text += content;
           answer.textContent = text; messages.scrollTop = messages.scrollHeight;

@@ -1,5 +1,8 @@
 import json
 
+# What a model writes comes in one of these; vLLM renamed reasoning_content to reasoning.
+TEXT = ("content", "reasoning", "reasoning_content")
+
 
 def decoded(data: bytes):
     """The model server's JSON. Whatever is wrong with it is a ValueError, also nesting too deep."""
@@ -88,5 +91,5 @@ class StreamMonitor:
         self.completion_tokens = reported(message, "completion_tokens") or self.completion_tokens
         for choice in as_list(message.get("choices")):
             delta = as_dict(as_dict(choice).get("delta"))
-            if delta.get("content") or delta.get("reasoning_content"):
+            if any(delta.get(field) for field in TEXT):
                 self.has_content = True
