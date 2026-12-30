@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from scripts.report import ROOT as BENCHMARKS
-from scripts.report import document, line_table, recorded
+from scripts.report import document, line_table, recorded, title
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,6 +62,18 @@ def test_a_run_without_token_counts_is_refused_by_name(tmp_path, monkeypatch):
         with pytest.raises(SystemExit, match=f"mac-concurrency-4.json has no {field}"):
             recorded()
         four["summary"][field] = 1.0
+
+
+def test_the_chart_names_the_model_and_the_engine_that_ran():
+    # Its title said Qwen2.5 7B on vLLM-Metal, whatever the two reports were of.
+    assert (
+        title(recorded())
+        == "Apple M5 Pro / Qwen2.5-7B-Instruct-4bit / vllm-metal 0.30.0 / vLLM 0.30.0"
+    )
+    reports = recorded()
+    for report in reports:
+        report |= {"model": "meta-llama/Llama-3.1-8B-Instruct", "backend": "vLLM 0.34.0"}
+    assert title(reports) == "Apple M5 Pro / Llama-3.1-8B-Instruct / vLLM 0.34.0"
 
 
 def test_the_readme_quotes_the_raw_reports():

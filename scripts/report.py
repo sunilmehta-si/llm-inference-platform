@@ -137,6 +137,12 @@ make report
     )
 
 
+def title(reports) -> str:
+    """Of the chart: the machine, the model and the engine of the runs."""
+    run = reports[0]
+    return f"{run['hardware']['chip']} / {run['model'].split('/')[-1]} / {run['backend']}"
+
+
 def main():
     import matplotlib
 
@@ -149,7 +155,7 @@ def main():
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.4), layout="constrained")
     fig.patch.set_facecolor("#f5f7fb")
     colors = ["#087f8c", "#7357c6"]
-    for ax, values, title, unit in zip(
+    for ax, values, name, unit in zip(
         axes,
         (throughput, ttft),
         ("Aggregate output throughput", "First-token latency / p95"),
@@ -157,14 +163,14 @@ def main():
         strict=True,
     ):
         bars = ax.bar(["Concurrency 1", "Concurrency 4"], values, color=colors, width=0.56)
-        ax.set_title(title, fontsize=12, loc="left", pad=14)
+        ax.set_title(name, fontsize=12, loc="left", pad=14)
         ax.set_ylabel(unit)
         ax.set_ylim(0, max(values) * 1.24)
         ax.set_axisbelow(True)
         ax.grid(axis="y", alpha=0.15)
         ax.spines[["top", "right"]].set_visible(False)
         ax.bar_label(bars, labels=[f"{v:.1f}" for v in values], padding=6, fontsize=11)
-    fig.suptitle(f"{reports[0]['hardware']['chip']} / Qwen2.5 7B / 4-bit / vLLM-Metal", fontsize=15)
+    fig.suptitle(title(reports), fontsize=15)
     fig.savefig(ROOT / "comparison.png", dpi=180)
     fig.savefig(ROOT / "comparison.svg")
     plt.close(fig)
