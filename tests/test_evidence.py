@@ -3,8 +3,10 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.report import ROOT as BENCHMARKS
-from scripts.report import document, line_table, recorded
+from scripts.report import document, line_table, recorded, title
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,6 +31,49 @@ def test_a_new_recording_is_not_described_as_the_first_one():
         in text
     )
     assert "limit of 256 tokens. 21 of 24 measured requests completed." in text
+
+
+def test_a_conclusion_the_new_numbers_do_not_bear_out_is_not_drawn():
+    # "Four concurrent requests increase aggregate throughput" was written under any two runs.
+    reports = recorded()
+    claim = "four concurrent requests increase aggregate throughput"
+    assert claim in document(reports)
+    for field in (
+        "aggregate_output_tokens_per_second",
+        "latency_p50_seconds",
+        "latency_p95_seconds",
+        "ttft_p95_seconds",
+    ):
+        one, four = recorded()
+        four["summary"][field] = one["summary"][field]
+        text = document([one, four])
+        assert claim not in text and "tradeoff" not in text, field
+        assert "do not\nestablish production capacity" in text
+
+
+def test_a_run_without_token_counts_is_refused_by_name(tmp_path, monkeypatch):
+    # An engine that reports no usage gives a null throughput, and a run with no answer no times.
+    one, four = recorded()
+    monkeypatch.setattr("scripts.report.ROOT", tmp_path)
+    for field in ("aggregate_output_tokens_per_second", "ttft_p95_seconds"):
+        four["summary"][field] = None
+        for name, report in (("1", one), ("4", four)):
+            (tmp_path / f"mac-concurrency-{name}.json").write_text(json.dumps(report))
+        with pytest.raises(SystemExit, match=f"mac-concurrency-4.json has no {field}"):
+            recorded()
+        four["summary"][field] = 1.0
+
+
+def test_the_chart_names_the_model_and_the_engine_that_ran():
+    # Its title said Qwen2.5 7B on vLLM-Metal, whatever the two reports were of.
+    assert (
+        title(recorded())
+        == "Apple M5 Pro / Qwen2.5-7B-Instruct-4bit / vllm-metal 0.30.0 / vLLM 0.30.0"
+    )
+    reports = recorded()
+    for report in reports:
+        report |= {"model": "meta-llama/Llama-3.1-8B-Instruct", "backend": "vLLM 0.34.0"}
+    assert title(reports) == "Apple M5 Pro / Llama-3.1-8B-Instruct / vLLM 0.34.0"
 
 
 def test_the_readme_quotes_the_raw_reports():

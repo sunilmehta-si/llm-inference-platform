@@ -4,6 +4,8 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from scripts.compare import settings
+
 ROOT = Path(__file__).resolve().parents[1] / "benchmarks"
 HEADER = """\
 | Concurrency | Successful requests | Aggregate tokens/s | TTFT p50 (ms) | TTFT p95 (ms) \
@@ -11,13 +13,32 @@ HEADER = """\
 |---|---|---|---|---|---|
 """
 
+MEASURED = (
+    "aggregate_output_tokens_per_second",
+    "ttft_p50_seconds",
+    "ttft_p95_seconds",
+    "latency_p50_seconds",
+    "latency_p95_seconds",
+)
+
+# Written under two runs only when their numbers show it.
+TRADEOFF = """\
+four concurrent requests increase aggregate throughput, while individual
+requests take longer and first-token tail latency rises. This is a throughput/latency tradeoff,
+not an across-the-board performance improvement. """
+
 
 def recorded():
-    reports = [json.loads((ROOT / f"mac-concurrency-{n}.json").read_text()) for n in (1, 4)]
+    names = [f"mac-concurrency-{n}.json" for n in (1, 4)]
+    reports = [json.loads((ROOT / name).read_text()) for name in names]
+    for name, report in zip(names, reports, strict=True):
+        for field in MEASURED:
+            if report["summary"][field] is None:
+                raise SystemExit(f"{name} has no {field}: no usage reported, or no answer at all")
     for field in ("model", "model_revision", "backend", "hardware"):
         if reports[0][field] != reports[1][field]:
             raise SystemExit(f"Cannot compare runs with different {field}")
-    first, second = ({**report["configuration"], "concurrency": None} for report in reports)
+    first, second = ({**settings(report), "concurrency": None} for report in reports)
     if first != second:
         raise SystemExit("Cannot compare runs whose configuration differs in more than concurrency")
     return reports
@@ -69,6 +90,10 @@ def document(reports) -> str:
     total = sum(report["configuration"]["requests"] for report in reports)
     asked, warmup, limit = (setup[k] for k in ("requests", "warmup_requests", "max_tokens"))
     completed = f"All {total}" if done == total else f"{done} of {total}"
+    one, four = (report["summary"] for report in reports)
+    more = "aggregate_output_tokens_per_second"
+    slower = ("latency_p50_seconds", "latency_p95_seconds", "ttft_p95_seconds")
+    tradeoff = four[more] > one[more] and all(four[field] > one[field] for field in slower)
     header = f"""# Measured GPU inference on {hardware["chip"]}
 
 Recorded on {" and ".join(days)} with **{memory:g} GiB unified memory** and macOS {system}.
@@ -90,9 +115,9 @@ temperature zero, and an output limit of {limit} tokens. {completed} measured re
 Engine settings: context 4096, maximum four sequences, chunked prefill 2048, prefix caching
 enabled, and the observed default GPU memory utilization setting of 0.92.
 
-**Interpretation:** four concurrent requests increase aggregate throughput, while individual
-requests take longer and first-token tail latency rises. This is a throughput/latency tradeoff,
-not an across-the-board performance improvement. The small sample and repeated prompts do not
+**Interpretation:** """
+        + (TRADEOFF if tradeoff else "")
+        + """The small sample and repeated prompts do not
 establish production capacity, an SLA, or cold-start behavior.
 
 GPU execution was confirmed by engine startup: MLX `Device(gpu, 0)`, PyTorch `mps`, native
@@ -112,6 +137,12 @@ make report
     )
 
 
+def title(reports) -> str:
+    """Of the chart: the machine, the model and the engine of the runs."""
+    run = reports[0]
+    return f"{run['hardware']['chip']} / {run['model'].split('/')[-1]} / {run['backend']}"
+
+
 def main():
     import matplotlib
 
@@ -124,7 +155,7 @@ def main():
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.4), layout="constrained")
     fig.patch.set_facecolor("#f5f7fb")
     colors = ["#087f8c", "#7357c6"]
-    for ax, values, title, unit in zip(
+    for ax, values, name, unit in zip(
         axes,
         (throughput, ttft),
         ("Aggregate output throughput", "First-token latency / p95"),
@@ -132,14 +163,14 @@ def main():
         strict=True,
     ):
         bars = ax.bar(["Concurrency 1", "Concurrency 4"], values, color=colors, width=0.56)
-        ax.set_title(title, fontsize=12, loc="left", pad=14)
+        ax.set_title(name, fontsize=12, loc="left", pad=14)
         ax.set_ylabel(unit)
         ax.set_ylim(0, max(values) * 1.24)
         ax.set_axisbelow(True)
         ax.grid(axis="y", alpha=0.15)
         ax.spines[["top", "right"]].set_visible(False)
         ax.bar_label(bars, labels=[f"{v:.1f}" for v in values], padding=6, fontsize=11)
-    fig.suptitle(f"{reports[0]['hardware']['chip']} / Qwen2.5 7B / 4-bit / vLLM-Metal", fontsize=15)
+    fig.suptitle(title(reports), fontsize=15)
     fig.savefig(ROOT / "comparison.png", dpi=180)
     fig.savefig(ROOT / "comparison.svg")
     plt.close(fig)

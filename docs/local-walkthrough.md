@@ -90,8 +90,8 @@ For lower-level API inspection, use Swagger:
 Open http://127.0.0.1:8000/docs.
 
 1. Expand `GET /readyz`, click **Try it out**, then **Execute**. Expect `200` and `status: ready`.
-2. Expand `POST /v1/chat/completions` and click **Try it out**.
-3. In the `authorization` header field, enter `Bearer ` followed by your local `.env` key.
+2. Click **Authorize** at the top, paste your local `.env` key without `Bearer`, and confirm.
+3. Expand `POST /v1/chat/completions` and click **Try it out**.
 4. Replace the example body with:
 
 ```json

@@ -20,8 +20,31 @@ MEASURES = (
 SAME = ("model", "model_revision", "backend", "hardware", "configuration")
 
 
+def settings(report) -> dict:
+    """What was asked of a run. A setting that is null is left out: it was not in use, and a report
+    from before it existed does not name it."""
+    asked = report.get("configuration", {})
+    return {name: value for name, value in asked.items() if value is not None}
+
+
+def load(path: Path) -> dict:
+    """A report of scripts.benchmark, or one line on why the file is not one."""
+    try:
+        report = json.loads(path.read_bytes())
+    except OSError as error:
+        sys.exit(f"{path}: {error.strerror or error}")
+    except (ValueError, RecursionError):
+        sys.exit(f"{path} is not JSON")
+    try:
+        report["summary"]["successful_requests"], report["configuration"]["requests"]
+    except (KeyError, TypeError):
+        sys.exit(f"{path} is not a report of scripts.benchmark")
+    return report
+
+
 def differences(before, after):
-    return [field for field in SAME if before.get(field) != after.get(field)]
+    ran = [{**report, "configuration": settings(report)} for report in (before, after)]
+    return [field for field in SAME if ran[0].get(field) != ran[1].get(field)]
 
 
 def compare(before, after) -> str:
@@ -51,15 +74,18 @@ def main():
     parser.add_argument("after", type=Path)
     parser.add_argument("--across", default="", help="fields that may differ: " + ",".join(SAME))
     args = parser.parse_args()
-    before, after = (json.loads(path.read_text()) for path in (args.before, args.after))
-    unexpected = set(differences(before, after)) - set(args.across.split(","))
+    across = {name.strip() for name in args.across.split(",")} - {""}
+    if unknown := across - set(SAME):
+        parser.error(f"--across {', '.join(sorted(unknown))}: the fields are {', '.join(SAME)}")
+    before, after = load(args.before), load(args.after)
+    unexpected = set(differences(before, after)) - across
     if unexpected:
         sys.exit(
             f"The reports differ in {', '.join(sorted(unexpected))}; "
             "name these in --across if that is the comparison"
         )
     print(compare(before, after))
-    if before["configuration"]["requests"] < 100:
+    if min(report["configuration"]["requests"] for report in (before, after)) < 100:
         print("\nA few requests from one run: repeat both before trusting a small change.")
 
 

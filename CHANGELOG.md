@@ -66,6 +66,17 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - `scripts.compare` shows a time per token of 0. `scripts.benchmark` refuses `--rate inf` and a `--timeout` that is
   no number.
 - Docs: a request that was turned away has no line in the log; `llm_rejected_total` counts it.
+- The benchmark held requests back past a hundred at once: the HTTP client's limit of 100 connections made the rest
+  wait inside the benchmark, and their wait was reported as the server's time to first token. The recorded runs, at
+  concurrency 1 and 4, are not touched by it.
+- The API page at `/docs` sends the key: it has an Authorize button. Its `authorization` field was dropped by the
+  page, so every request from it was a 401.
+- The benchmark refuses an `--output` it cannot write before the run, not after the last answer.
+- `scripts.compare` and `make report` take a report from before `--rate` for the same workload as a new one without
+  it. A file that is no report is named in one line, `--across` takes the fields as the refusal writes them and
+  refuses a name that is no field, and the small-sample note looks at both reports.
+- `make report` says that concurrency 4 raises throughput only when the numbers show it, names the run that has no
+  throughput, and the chart's title is the model and engine of its runs.
 
 ## [0.3.0] - 2026-12-16
 
