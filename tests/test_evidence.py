@@ -31,6 +31,24 @@ def test_a_new_recording_is_not_described_as_the_first_one():
     assert "limit of 256 tokens. 21 of 24 measured requests completed." in text
 
 
+def test_a_conclusion_the_new_numbers_do_not_bear_out_is_not_drawn():
+    # "Four concurrent requests increase aggregate throughput" was written under any two runs.
+    reports = recorded()
+    claim = "four concurrent requests increase aggregate throughput"
+    assert claim in document(reports)
+    for field in (
+        "aggregate_output_tokens_per_second",
+        "latency_p50_seconds",
+        "latency_p95_seconds",
+        "ttft_p95_seconds",
+    ):
+        one, four = recorded()
+        four["summary"][field] = one["summary"][field]
+        text = document([one, four])
+        assert claim not in text and "tradeoff" not in text, field
+        assert "do not\nestablish production capacity" in text
+
+
 def test_the_readme_quotes_the_raw_reports():
     readme = " ".join((ROOT / "README.md").read_text().split())
     one, four = (report["summary"] for report in recorded())

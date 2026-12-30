@@ -13,6 +13,12 @@ HEADER = """\
 |---|---|---|---|---|---|
 """
 
+# Written under two runs only when their numbers show it.
+TRADEOFF = """\
+four concurrent requests increase aggregate throughput, while individual
+requests take longer and first-token tail latency rises. This is a throughput/latency tradeoff,
+not an across-the-board performance improvement. """
+
 
 def recorded():
     reports = [json.loads((ROOT / f"mac-concurrency-{n}.json").read_text()) for n in (1, 4)]
@@ -71,6 +77,10 @@ def document(reports) -> str:
     total = sum(report["configuration"]["requests"] for report in reports)
     asked, warmup, limit = (setup[k] for k in ("requests", "warmup_requests", "max_tokens"))
     completed = f"All {total}" if done == total else f"{done} of {total}"
+    one, four = (report["summary"] for report in reports)
+    more = "aggregate_output_tokens_per_second"
+    slower = ("latency_p50_seconds", "latency_p95_seconds", "ttft_p95_seconds")
+    tradeoff = four[more] > one[more] and all(four[field] > one[field] for field in slower)
     header = f"""# Measured GPU inference on {hardware["chip"]}
 
 Recorded on {" and ".join(days)} with **{memory:g} GiB unified memory** and macOS {system}.
@@ -92,9 +102,9 @@ temperature zero, and an output limit of {limit} tokens. {completed} measured re
 Engine settings: context 4096, maximum four sequences, chunked prefill 2048, prefix caching
 enabled, and the observed default GPU memory utilization setting of 0.92.
 
-**Interpretation:** four concurrent requests increase aggregate throughput, while individual
-requests take longer and first-token tail latency rises. This is a throughput/latency tradeoff,
-not an across-the-board performance improvement. The small sample and repeated prompts do not
+**Interpretation:** """
+        + (TRADEOFF if tradeoff else "")
+        + """The small sample and repeated prompts do not
 establish production capacity, an SLA, or cold-start behavior.
 
 GPU execution was confirmed by engine startup: MLX `Device(gpu, 0)`, PyTorch `mps`, native
