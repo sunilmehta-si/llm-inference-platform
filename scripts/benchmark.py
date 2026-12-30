@@ -191,7 +191,6 @@ async def run(args):
         ],
         "requests": sorted(records, key=lambda item: item["index"]),
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result["summary"], indent=2))
     if len(successful) != args.requests:
@@ -226,6 +225,13 @@ def main():
         parser.error("--rate must be a positive number; to send all at once, use --concurrency")
     if args.warmup < 0:
         parser.error("Warmup must be nonnegative")
+    try:  # before the run and not after it, when there would be no place for what it measured
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        place = args.output if args.output.exists() else args.output.parent
+    except OSError as error:
+        parser.error(f"--output {args.output}: {error.strerror or error}")
+    if args.output.is_dir() or not os.access(place, os.W_OK):
+        parser.error(f"--output must be a file that can be written, not {args.output}")
     asyncio.run(run(args))
 
 

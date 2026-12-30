@@ -124,6 +124,20 @@ def test_more_than_a_hundred_requests_run_at_once_when_asked_for(tmp_path, load)
     assert engine.peak > 100
 
 
+def test_an_output_that_cannot_be_written_is_refused_before_the_run(tmp_path):
+    # It was found out after the last answer, with a traceback in place of the report.
+    (tmp_path / "file").write_text("")
+    command = [sys.executable, "-m", "scripts.benchmark", "--model", MODEL, "--backend", "stub"]
+    command += ["--requests", "1", "--warmup", "0"]
+    env = {**os.environ, "GATEWAY_API_KEY": KEY}
+    with running() as (client, engine):
+        for output in (tmp_path, tmp_path / "file/r.json"):
+            arguments = ["--url", str(client.base_url), "--output", str(output)]
+            run = subprocess.run([*command, *arguments], env=env, capture_output=True, text=True)
+            assert run.returncode == 2 and str(output) in run.stderr.splitlines()[-1], run.stderr
+        assert engine.stats["requests"] == 0
+
+
 def test_no_key_in_the_report(tmp_path):
     with running() as (client, _):
         run, _ = benchmark(str(client.base_url), tmp_path / "r.json", "--requests", "1")
