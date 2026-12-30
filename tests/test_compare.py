@@ -85,3 +85,16 @@ def test_across_with_a_name_that_is_no_field_is_told_so():
     run = command(*PATHS, "--across", "configuration,harware")
     assert run.returncode == 2
     assert "harware" in run.stderr and "model_revision" in run.stderr.splitlines()[-1]
+
+
+def test_a_file_that_is_no_report_is_named_in_one_line(tmp_path):
+    unfinished = {**recorded()[0], "summary": {}}
+    for content in (None, b"", b'{"model": ', b"\xff\xfe", b"[]", b"{}", json.dumps(unfinished)):
+        path = tmp_path / "after.json"
+        path.unlink(missing_ok=True)
+        if content is not None:
+            path.write_bytes(content if isinstance(content, bytes) else content.encode())
+        for order in ([PATHS[0], str(path)], [str(path), PATHS[0]]):
+            run = command(*order, "--across", "model,model_revision,backend,hardware,configuration")
+            assert run.returncode == 1 and run.stdout == ""
+            assert run.stderr.count("\n") == 1 and str(path) in run.stderr, run.stderr

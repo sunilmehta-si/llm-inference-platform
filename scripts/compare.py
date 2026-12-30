@@ -27,6 +27,21 @@ def settings(report) -> dict:
     return {name: value for name, value in asked.items() if value is not None}
 
 
+def load(path: Path) -> dict:
+    """A report of scripts.benchmark, or one line on why the file is not one."""
+    try:
+        report = json.loads(path.read_bytes())
+    except OSError as error:
+        sys.exit(f"{path}: {error.strerror or error}")
+    except (ValueError, RecursionError):
+        sys.exit(f"{path} is not JSON")
+    try:
+        report["summary"]["successful_requests"], report["configuration"]["requests"]
+    except (KeyError, TypeError):
+        sys.exit(f"{path} is not a report of scripts.benchmark")
+    return report
+
+
 def differences(before, after):
     ran = [{**report, "configuration": settings(report)} for report in (before, after)]
     return [field for field in SAME if ran[0].get(field) != ran[1].get(field)]
@@ -62,7 +77,7 @@ def main():
     across = {name.strip() for name in args.across.split(",")} - {""}
     if unknown := across - set(SAME):
         parser.error(f"--across {', '.join(sorted(unknown))}: the fields are {', '.join(SAME)}")
-    before, after = (json.loads(path.read_text()) for path in (args.before, args.after))
+    before, after = load(args.before), load(args.after)
     unexpected = set(differences(before, after)) - across
     if unexpected:
         sys.exit(
