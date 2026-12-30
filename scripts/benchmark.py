@@ -141,6 +141,7 @@ async def run(args):
         base_url=args.url,
         headers={"Authorization": f"Bearer {key}"},
         timeout=args.timeout,
+        limits=httpx.Limits(),  # none: the default of 100 connections would hold requests back here
         trust_env=False,
     ) as client:
         for index in range(args.warmup):

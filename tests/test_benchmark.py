@@ -4,12 +4,14 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 from support import KEY, MODEL
 from test_server import running
 
 from scripts.benchmark import arrivals, per_token, percentile, summarize
+from scripts.stub_engine import Engine
 
 
 def benchmark(url, output, *arguments):
@@ -91,6 +93,35 @@ def test_a_number_no_run_can_have_is_refused_before_anything_is_sent(tmp_path, o
     run = subprocess.run([*command, option, value], env=env, capture_output=True, text=True)
     assert run.returncode == 2 and option.strip("-") in run.stderr.splitlines()[-1]
     assert not output.exists()
+
+
+class Crowded(Engine):
+    """The stub engine, with room for a crowd to connect at once, and the most it had running."""
+
+    request_queue_size = 256
+    peak = 0
+
+    def count(self, name, change=1):
+        super().count(name, change)
+        with self.lock:
+            self.peak = max(self.peak, self.stats["running"])
+
+
+@pytest.mark.parametrize("load", [("--concurrency", "130"), ("--rate", "2000")])
+def test_more_than_a_hundred_requests_run_at_once_when_asked_for(tmp_path, load):
+    # The HTTP client keeps to 100 connections unless told otherwise: the rest waited inside the
+    # benchmark, and their wait was reported as the server's.
+    engine = Crowded(("127.0.0.1", 0), MODEL, delay=0.1)
+    threading.Thread(target=engine.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{engine.server_port}"
+        options = ("--requests", "130", "--warmup", "0", *load)
+        run, _ = benchmark(url, tmp_path / "r.json", *options)
+    finally:
+        engine.shutdown()
+        engine.server_close()
+    assert run.returncode == 0, run.stderr
+    assert engine.peak > 100
 
 
 def test_no_key_in_the_report(tmp_path):
