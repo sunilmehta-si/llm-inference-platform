@@ -69,3 +69,19 @@ def test_one_new_recording_is_reported_with_an_old_one(tmp_path, monkeypatch):
         (tmp_path / f"mac-concurrency-{name}.json").write_text(json.dumps(report))
     monkeypatch.setattr("scripts.report.ROOT", tmp_path)
     assert recorded() == [one, four]
+
+
+def test_what_the_refusal_names_can_be_given_to_across_as_it_is_written(tmp_path):
+    other = recorded()[1]
+    path = tmp_path / "other.json"
+    path.write_text(json.dumps({**other, "backend": "vllm 0.34.0"}))
+    refused = command(PATHS[0], str(path)).stderr
+    names = refused.split("differ in ")[1].split(";")[0]
+    done = command(PATHS[0], str(path), "--across", names)
+    assert done.returncode == 0 and "| Output tokens/s |" in done.stdout, done.stderr
+
+
+def test_across_with_a_name_that_is_no_field_is_told_so():
+    run = command(*PATHS, "--across", "configuration,harware")
+    assert run.returncode == 2
+    assert "harware" in run.stderr and "model_revision" in run.stderr.splitlines()[-1]

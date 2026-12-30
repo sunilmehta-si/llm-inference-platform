@@ -59,8 +59,11 @@ def main():
     parser.add_argument("after", type=Path)
     parser.add_argument("--across", default="", help="fields that may differ: " + ",".join(SAME))
     args = parser.parse_args()
+    across = {name.strip() for name in args.across.split(",")} - {""}
+    if unknown := across - set(SAME):
+        parser.error(f"--across {', '.join(sorted(unknown))}: the fields are {', '.join(SAME)}")
     before, after = (json.loads(path.read_text()) for path in (args.before, args.after))
-    unexpected = set(differences(before, after)) - set(args.across.split(","))
+    unexpected = set(differences(before, after)) - across
     if unexpected:
         sys.exit(
             f"The reports differ in {', '.join(sorted(unexpected))}; "
