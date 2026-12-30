@@ -289,3 +289,17 @@ def test_chat_interface_served_without_exposing_key(client):
     script = client.get("/assets/app.js")
     assert script.status_code == 200
     assert "localStorage" not in script.text and "innerHTML" not in script.text
+
+
+def test_the_api_page_can_send_the_key(client):
+    # OpenAPI has a header parameter named Authorization ignored, so Swagger UI showed a field for
+    # it and never sent it: every "Execute" was a 401. A security scheme is what it sends.
+    document = client.get("/openapi.json").json()
+    schemes = document["components"]["securitySchemes"]
+    for path, method in (("/v1/models", "get"), ("/v1/chat/completions", "post")):
+        route = document["paths"][path][method]
+        assert route.get("parameters", []) == []
+        (needed,) = route["security"]
+        (scheme,) = (schemes[name] for name in needed)
+        assert (scheme["type"], scheme["scheme"]) == ("http", "bearer")
+    assert "security" not in document["paths"]["/readyz"]["get"]

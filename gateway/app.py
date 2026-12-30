@@ -8,10 +8,11 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 import httpx
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.routing import APIRoute
+from fastapi.security import HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import generate_latest
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
@@ -37,6 +38,9 @@ STREAM_FAILED = (
 REFUSED = {400, 413, 422}
 BUSY = {429, 503}
 DEFAULT_MAX_TOKENS = 128
+# Only for /docs, which sends the key of a security scheme and drops a header parameter named
+# Authorization, as OpenAPI says to. What is accepted is for Keys to say.
+BEARER = HTTPBearer(auto_error=False, scheme_name="GatewayKey")
 
 
 def retry_after(upstream: httpx.Response) -> str:
@@ -360,8 +364,8 @@ def create_app(settings: Settings | None = None, transport=None):
     async def ui_config():
         return {"model": settings.model, "max_output_tokens": settings.max_output_tokens}
 
-    async def authorize(authorization: str | None = Header(default=None)):
-        client = keys.client(authorization)
+    async def authorize(request: Request, _: Annotated[object, Depends(BEARER)]):
+        client = keys.client(request.headers.get("authorization"))
         if client is None:
             raise unknown_key()
         return client
