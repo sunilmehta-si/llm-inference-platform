@@ -13,6 +13,14 @@ HEADER = """\
 |---|---|---|---|---|---|
 """
 
+MEASURED = (
+    "aggregate_output_tokens_per_second",
+    "ttft_p50_seconds",
+    "ttft_p95_seconds",
+    "latency_p50_seconds",
+    "latency_p95_seconds",
+)
+
 # Written under two runs only when their numbers show it.
 TRADEOFF = """\
 four concurrent requests increase aggregate throughput, while individual
@@ -21,7 +29,12 @@ not an across-the-board performance improvement. """
 
 
 def recorded():
-    reports = [json.loads((ROOT / f"mac-concurrency-{n}.json").read_text()) for n in (1, 4)]
+    names = [f"mac-concurrency-{n}.json" for n in (1, 4)]
+    reports = [json.loads((ROOT / name).read_text()) for name in names]
+    for name, report in zip(names, reports, strict=True):
+        for field in MEASURED:
+            if report["summary"][field] is None:
+                raise SystemExit(f"{name} has no {field}: no usage reported, or no answer at all")
     for field in ("model", "model_revision", "backend", "hardware"):
         if reports[0][field] != reports[1][field]:
             raise SystemExit(f"Cannot compare runs with different {field}")

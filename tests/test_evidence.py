@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.report import ROOT as BENCHMARKS
 from scripts.report import document, line_table, recorded
 
@@ -47,6 +49,19 @@ def test_a_conclusion_the_new_numbers_do_not_bear_out_is_not_drawn():
         text = document([one, four])
         assert claim not in text and "tradeoff" not in text, field
         assert "do not\nestablish production capacity" in text
+
+
+def test_a_run_without_token_counts_is_refused_by_name(tmp_path, monkeypatch):
+    # An engine that reports no usage gives a null throughput, and a run with no answer no times.
+    one, four = recorded()
+    monkeypatch.setattr("scripts.report.ROOT", tmp_path)
+    for field in ("aggregate_output_tokens_per_second", "ttft_p95_seconds"):
+        four["summary"][field] = None
+        for name, report in (("1", one), ("4", four)):
+            (tmp_path / f"mac-concurrency-{name}.json").write_text(json.dumps(report))
+        with pytest.raises(SystemExit, match=f"mac-concurrency-4.json has no {field}"):
+            recorded()
+        four["summary"][field] = 1.0
 
 
 def test_the_readme_quotes_the_raw_reports():
