@@ -5,7 +5,7 @@ import json
 import subprocess
 import sys
 
-from scripts.compare import compare
+from scripts.compare import compare, differences
 from scripts.report import ROOT, recorded
 
 PATHS = [str(ROOT / f"mac-concurrency-{n}.json") for n in (1, 4)]
@@ -50,3 +50,22 @@ def test_a_pace_of_zero_is_compared_not_left_out():
     assert row(0.03, 0.0) == [title + "| 30.0 | 0.0 | -100.0% better |"]
     assert row(0.0, 0.0) == [title + "| 0.0 | 0.0 | same |"]
     assert row(None, 0.03) == row(0.03, None) == []
+
+
+def test_a_report_from_before_a_setting_existed_is_of_the_same_workload():
+    # The recorded reports are from before --rate: a closed-loop run made today has its two fields
+    # too, as null, and was refused as another workload.
+    before, after = recorded()[0], recorded()[0]
+    after["configuration"] |= {"arrival_rate_per_second": None, "arrival_seed": None}
+    assert differences(before, after) == differences(after, before) == []
+    after["configuration"]["arrival_rate_per_second"] = 2
+    assert differences(before, after) == ["configuration"]
+
+
+def test_one_new_recording_is_reported_with_an_old_one(tmp_path, monkeypatch):
+    one, four = recorded()
+    four["configuration"] |= {"arrival_rate_per_second": None, "arrival_seed": None}
+    for name, report in (("1", one), ("4", four)):
+        (tmp_path / f"mac-concurrency-{name}.json").write_text(json.dumps(report))
+    monkeypatch.setattr("scripts.report.ROOT", tmp_path)
+    assert recorded() == [one, four]

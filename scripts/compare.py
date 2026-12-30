@@ -20,8 +20,16 @@ MEASURES = (
 SAME = ("model", "model_revision", "backend", "hardware", "configuration")
 
 
+def settings(report) -> dict:
+    """What was asked of a run. A setting that is null is left out: it was not in use, and a report
+    from before it existed does not name it."""
+    asked = report.get("configuration", {})
+    return {name: value for name, value in asked.items() if value is not None}
+
+
 def differences(before, after):
-    return [field for field in SAME if before.get(field) != after.get(field)]
+    ran = [{**report, "configuration": settings(report)} for report in (before, after)]
+    return [field for field in SAME if ran[0].get(field) != ran[1].get(field)]
 
 
 def compare(before, after) -> str:

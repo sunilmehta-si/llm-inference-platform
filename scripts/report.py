@@ -4,6 +4,8 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from scripts.compare import settings
+
 ROOT = Path(__file__).resolve().parents[1] / "benchmarks"
 HEADER = """\
 | Concurrency | Successful requests | Aggregate tokens/s | TTFT p50 (ms) | TTFT p95 (ms) \
@@ -17,7 +19,7 @@ def recorded():
     for field in ("model", "model_revision", "backend", "hardware"):
         if reports[0][field] != reports[1][field]:
             raise SystemExit(f"Cannot compare runs with different {field}")
-    first, second = ({**report["configuration"], "concurrency": None} for report in reports)
+    first, second = ({**settings(report), "concurrency": None} for report in reports)
     if first != second:
         raise SystemExit("Cannot compare runs whose configuration differs in more than concurrency")
     return reports
