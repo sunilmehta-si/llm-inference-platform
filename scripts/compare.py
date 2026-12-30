@@ -85,7 +85,7 @@ def main():
             "name these in --across if that is the comparison"
         )
     print(compare(before, after))
-    if before["configuration"]["requests"] < 100:
+    if min(report["configuration"]["requests"] for report in (before, after)) < 100:
         print("\nA few requests from one run: repeat both before trusting a small change.")
 
 

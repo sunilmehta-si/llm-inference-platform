@@ -98,3 +98,15 @@ def test_a_file_that_is_no_report_is_named_in_one_line(tmp_path):
             run = command(*order, "--across", "model,model_revision,backend,hardware,configuration")
             assert run.returncode == 1 and run.stdout == ""
             assert run.stderr.count("\n") == 1 and str(path) in run.stderr, run.stderr
+
+
+def test_the_small_sample_is_pointed_out_whichever_report_it_is(tmp_path):
+    large = recorded()[0]
+    large["configuration"]["requests"] = large["summary"]["successful_requests"] = 400
+    path = tmp_path / "large.json"
+    path.write_text(json.dumps(large))
+    note = "A few requests from one run"
+    across = ("--across", "configuration")
+    assert note in command(PATHS[0], str(path), *across).stdout
+    assert note in command(str(path), PATHS[0], *across).stdout
+    assert note not in command(str(path), str(path)).stdout
