@@ -110,3 +110,16 @@ def test_the_small_sample_is_pointed_out_whichever_report_it_is(tmp_path):
     assert note in command(PATHS[0], str(path), *across).stdout
     assert note in command(str(path), PATHS[0], *across).stdout
     assert note not in command(str(path), str(path)).stdout
+
+
+def test_two_runs_of_a_model_with_no_revision_named_are_not_called_the_same(tmp_path):
+    # "unrecorded" on both sides passed for one revision, and an empty MODEL_REVISION for a name.
+    report, path = recorded()[0], tmp_path / "r.json"
+    note = "Neither report names the model revision"
+    for unknown in ("unrecorded", "", None):
+        path.write_text(json.dumps(report | {"model_revision": unknown}))
+        done = command(str(path), str(path))
+        assert done.returncode == 0 and note in done.stdout, repr(unknown)
+    assert note not in command(PATHS[0], PATHS[0]).stdout
+    refused = command(PATHS[0], str(path))
+    assert refused.returncode == 1 and "differ in model_revision" in refused.stderr
