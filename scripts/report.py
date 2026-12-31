@@ -27,6 +27,21 @@ four concurrent requests increase aggregate throughput, while individual
 requests take longer and first-token tail latency rises. This is a throughput/latency tradeoff,
 not an across-the-board performance improvement. """
 
+# Seen at the engine's start and written down by hand: no report holds it, so it is said only of the
+# two runs it was noted for.
+NOTED_FOR = ["2026-10-06T05:58:33.079283+00:00", "2026-10-06T06:00:15.553790+00:00"]
+SETTINGS = """\
+Engine settings: context 4096, maximum four sequences, chunked prefill 2048, prefix caching
+enabled, and the observed default GPU memory utilization setting of 0.92.
+"""
+GPU = """\
+GPU execution was confirmed by engine startup: MLX `Device(gpu, 0)`, PyTorch `mps`, native
+paged-attention Metal kernels, and M5 NAX prefill attention kernels. A `+cpu` package suffix or
+CPU-named bookkeeping field in vLLM does not identify this plugin's actual compute backend.
+
+"""
+UNKNOWN = "The engine's settings are not in the reports.\n"
+
 
 def recorded():
     names = [f"mac-concurrency-{n}.json" for n in (1, 4)]
@@ -107,6 +122,7 @@ def document(reports) -> str:
     more = "aggregate_output_tokens_per_second"
     slower = ("latency_p50_seconds", "latency_p95_seconds", "ttft_p95_seconds")
     tradeoff = four[more] > one[more] and all(four[field] > one[field] for field in slower)
+    noted = [report["timestamp_utc"] for report in reports] == NOTED_FOR
     header = f"""# Measured GPU inference on {chip(hardware)}
 
 Recorded on {" and ".join(days)} with {machine(hardware)}.
@@ -124,19 +140,15 @@ Checkpoint revision: `{reports[0]["model_revision"]}`.
 Both runs use {asked} measured requests, {warmup} warmup requests, the same four short prompts,
 temperature zero, and an output limit of {limit} tokens. {completed} measured requests completed.
 """
-        + """\
-Engine settings: context 4096, maximum four sequences, chunked prefill 2048, prefix caching
-enabled, and the observed default GPU memory utilization setting of 0.92.
-
-**Interpretation:** """
+        + (SETTINGS if noted else UNKNOWN)
+        + "\n**Interpretation:** "
         + (TRADEOFF if tradeoff else "")
         + """The small sample and repeated prompts do not
 establish production capacity, an SLA, or cold-start behavior.
 
-GPU execution was confirmed by engine startup: MLX `Device(gpu, 0)`, PyTorch `mps`, native
-paged-attention Metal kernels, and M5 NAX prefill attention kernels. A `+cpu` package suffix or
-CPU-named bookkeeping field in vLLM does not identify this plugin's actual compute backend.
-
+"""
+        + (GPU if noted else "")
+        + """\
 Raw observations: [concurrency 1](mac-concurrency-1.json), [concurrency 4](mac-concurrency-4.json).
 See [measurement methodology](../docs/benchmarking.md) for metric definitions and limitations.
 

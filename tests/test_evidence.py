@@ -125,3 +125,17 @@ def test_a_run_on_linux_is_not_described_as_one_on_a_mac():
     assert document(bare).startswith("# Measured GPU inference on x86_64\n")
     assert "on 6 October 2026 with Linux 6.8.0.\n" in document(bare)
     assert title(bare).startswith("x86_64 / Qwen2.5-7B-Instruct-4bit / ")
+
+
+def test_what_was_noted_of_the_engine_of_one_recording_is_not_said_of_another():
+    # Its settings and the GPU kernels it named at its start are in no report; the page gave those
+    # of the run of October for whatever engine and settings the runs had used.
+    noted = ("Engine settings: context 4096", "`Device(gpu, 0)`", "NAX prefill")
+    assert all(part in document(recorded()) for part in noted)
+    for changed in (0, 1):
+        reports = recorded()
+        reports[changed]["timestamp_utc"] = "2027-01-02T03:04:05+00:00"
+        text = document(reports)
+        assert not any(part in text for part in noted)
+        assert "The engine's settings are not in the reports" in text
+        assert "**Interpretation:** " in text and "\n\n\n" not in text
