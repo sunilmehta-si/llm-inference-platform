@@ -96,3 +96,14 @@ def test_the_model_list_has_every_field_of_an_openai_model():
     assert (model["id"], model["object"]) == (MODEL, "model")
     assert isinstance(model["created"], int) and model["created"] > 1_700_000_000
     assert isinstance(model["owned_by"], str) and model["owned_by"]
+
+
+def test_every_optional_field_may_be_null_as_in_openai_s_api():
+    # temperature and stream alone were refused with a 422; clients send null for "not set".
+    optional = {"max_tokens": 9, "temperature": 1, "stream": True, "n": 1, "user": "a", **SAMPLING}
+    plain = sent(PAYLOAD)
+    assert plain[0] == 200
+    for name in (*optional, "max_completion_tokens", "stream_options"):
+        assert sent({**PAYLOAD, name: None}) == plain, name
+    for name in ("model", "messages"):
+        assert sent({**PAYLOAD, name: None}) == (422, None), name
