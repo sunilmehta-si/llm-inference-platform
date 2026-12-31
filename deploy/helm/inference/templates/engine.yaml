@@ -27,6 +27,9 @@ spec:
       labels: {app: "{{ .Release.Name }}-engine"}
     spec:
       automountServiceAccountToken: false
+      # Kubernetes would otherwise give the pod VLLM_PORT=tcp://... for any Service named vllm in the
+      # namespace, and vLLM would refuse to start on it.
+      enableServiceLinks: false
       securityContext: {seccompProfile: {type: RuntimeDefault}}
       nodeSelector: {{ toJson .Values.engine.nodeSelector }}
       tolerations: {{ toJson .Values.engine.tolerations }}

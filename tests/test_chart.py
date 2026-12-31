@@ -299,3 +299,9 @@ def test_the_schema_knows_every_value_there_is():
     values = yaml.safe_load((CHART / "values.yaml").read_text())
     for part in ("gateway", "engine"):
         assert set(values[part]) == set(schema[part]["properties"])
+
+
+def test_no_service_in_the_namespace_can_set_the_engines_variables():
+    # Beside a Service named vllm every pod gets VLLM_PORT=tcp://IP:PORT, and vLLM, which reads a
+    # port of its own from that variable, does not start.
+    assert pod(render(nvidia=True), "engine")["enableServiceLinks"] is False
