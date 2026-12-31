@@ -80,10 +80,23 @@ def line_table() -> str:
     return "\n".join(lines)
 
 
+def chip(hardware) -> str:
+    """What ran it; a report from Linux may name only the architecture."""
+    return hardware.get("chip") or hardware["architecture"]
+
+
+def machine(hardware) -> str:
+    """The memory, if the report has it, and the system."""
+    name, version = hardware["os"].split("-")[:2]
+    if "memory_bytes" not in hardware:
+        return f"{name} {version}"
+    kind = "unified memory" if name == "macOS" else "memory"
+    return f"**{round(int(hardware['memory_bytes']) / 2**30)} GiB {kind}** and {name} {version}"
+
+
 def document(reports) -> str:
     """benchmarks/README.md: what the reports say of themselves is read from them, never typed."""
     hardware, setup = reports[0]["hardware"], reports[0]["configuration"]
-    memory, system = int(hardware["memory_bytes"]) / 2**30, hardware["os"].split("-")[1]
     times = [datetime.fromisoformat(report["timestamp_utc"]) for report in reports]
     days = dict.fromkeys(f"{time.day} {time:%B %Y}" for time in times)
     done = sum(report["summary"]["successful_requests"] for report in reports)
@@ -94,9 +107,9 @@ def document(reports) -> str:
     more = "aggregate_output_tokens_per_second"
     slower = ("latency_p50_seconds", "latency_p95_seconds", "ttft_p95_seconds")
     tradeoff = four[more] > one[more] and all(four[field] > one[field] for field in slower)
-    header = f"""# Measured GPU inference on {hardware["chip"]}
+    header = f"""# Measured GPU inference on {chip(hardware)}
 
-Recorded on {" and ".join(days)} with **{memory:g} GiB unified memory** and macOS {system}.
+Recorded on {" and ".join(days)} with {machine(hardware)}.
 Engine: `{reports[0]["backend"]}`. Model: `{reports[0]["model"]}`.
 Checkpoint revision: `{reports[0]["model_revision"]}`.
 
@@ -140,7 +153,7 @@ make report
 def title(reports) -> str:
     """Of the chart: the machine, the model and the engine of the runs."""
     run = reports[0]
-    return f"{run['hardware']['chip']} / {run['model'].split('/')[-1]} / {run['backend']}"
+    return f"{chip(run['hardware'])} / {run['model'].split('/')[-1]} / {run['backend']}"
 
 
 def main():

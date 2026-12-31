@@ -107,3 +107,21 @@ def test_what_is_said_of_the_waiting_line_is_in_its_reports():
         assert 0.4 < rise < 0.6  # "about half a second"
         for field in ("configuration", "hardware", "backend", "model_revision"):
             assert without[field] == line[field]
+
+
+def linux(report, **hardware):
+    system = "Linux-6.8.0-45-generic-x86_64-with-glibc2.39"
+    return report | {"hardware": {"os": system, "architecture": "x86_64", **hardware}}
+
+
+def test_a_run_on_linux_is_not_described_as_one_on_a_mac():
+    # "macOS 6.8.0" and "unified memory", or a KeyError when the report names no chip or memory.
+    named = {"chip": "AMD EPYC 9334", "memory_bytes": "134217728000"}
+    text = document([linux(report, **named) for report in recorded()])
+    assert text.startswith("# Measured GPU inference on AMD EPYC 9334\n")
+    assert "with **125 GiB memory** and Linux 6.8.0.\n" in text
+    assert "macOS" not in text and "unified" not in text
+    bare = [linux(report) for report in recorded()]
+    assert document(bare).startswith("# Measured GPU inference on x86_64\n")
+    assert "on 6 October 2026 with Linux 6.8.0.\n" in document(bare)
+    assert title(bare).startswith("x86_64 / Qwen2.5-7B-Instruct-4bit / ")
