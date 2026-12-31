@@ -139,3 +139,20 @@ def test_what_was_noted_of_the_engine_of_one_recording_is_not_said_of_another():
         assert not any(part in text for part in noted)
         assert "The engine's settings are not in the reports" in text
         assert "**Interpretation:** " in text and "\n\n\n" not in text
+
+
+def test_a_report_of_another_load_than_its_name_says_is_refused(tmp_path, monkeypatch):
+    # Recorded without --concurrency 4 it is a second run of one at a time: the chart called it
+    # "Concurrency 4", and the page could draw its conclusion on four concurrent requests from it.
+    monkeypatch.setattr("scripts.report.ROOT", tmp_path)
+    reports = {1: recorded_as(1), 4: recorded_as(4)}
+    for load in (1, None):  # None is what a run with --rate has
+        reports[4]["configuration"]["concurrency"] = load
+        for name, report in reports.items():
+            (tmp_path / f"mac-concurrency-{name}.json").write_text(json.dumps(report))
+        with pytest.raises(SystemExit, match="mac-concurrency-4.json is not of a run with"):
+            recorded()
+
+
+def recorded_as(name):
+    return json.loads((ROOT / f"benchmarks/mac-concurrency-{name}.json").read_text())

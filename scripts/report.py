@@ -44,9 +44,12 @@ UNKNOWN = "The engine's settings are not in the reports.\n"
 
 
 def recorded():
-    names = [f"mac-concurrency-{n}.json" for n in (1, 4)]
+    levels = (1, 4)
+    names = [f"mac-concurrency-{level}.json" for level in levels]
     reports = [json.loads((ROOT / name).read_text()) for name in names]
-    for name, report in zip(names, reports, strict=True):
+    for level, name, report in zip(levels, names, reports, strict=True):
+        if report["configuration"]["concurrency"] != level:
+            raise SystemExit(f"{name} is not of a run with --concurrency {level}")
         for field in MEASURED:
             if report["summary"][field] is None:
                 raise SystemExit(f"{name} has no {field}: no usage reported, or no answer at all")
