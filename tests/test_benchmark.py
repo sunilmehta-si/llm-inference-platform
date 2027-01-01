@@ -10,7 +10,7 @@ import pytest
 from support import KEY, MODEL
 from test_server import running
 
-from scripts.benchmark import arrivals, per_token, percentile, summarize
+from scripts.benchmark import arrivals, hardware, per_token, percentile, summarize
 from scripts.stub_engine import Engine
 
 
@@ -33,6 +33,23 @@ def test_arrivals_have_the_rate_asked_for_and_repeat_with_the_seed():
     assert times[0] == 0 and times == sorted(times)
     assert 4 == pytest.approx(len(times) / times[-1], rel=0.05)
     assert times == arrivals(5000, 4, seed=1) != arrivals(5000, 4, seed=2)
+
+
+@pytest.mark.parametrize(
+    "line, chip", [("model name\t: AMD EPYC 9334", "AMD EPYC 9334"), ("CPU part\t: 0xd4f", None)]
+)
+def test_a_linux_machine_is_recorded_with_its_chip_and_memory(tmp_path, monkeypatch, line, chip):
+    # Only macOS was asked for them: two different Linux machines with one kernel had the same
+    # hardware, so compare took their reports for runs on the same machine.
+    info = tmp_path / "cpuinfo"
+    info.write_text(f"processor\t: 0\n{line}\nflags\t: fpu\n\nprocessor\t: 1\n{line}\n")
+    monkeypatch.setattr("scripts.benchmark.CPUINFO", info)
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    pages = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 2**24}
+    monkeypatch.setattr("os.sysconf", pages.__getitem__)
+    found = hardware()
+    assert found.get("chip") == chip  # an arm64 kernel names none
+    assert found["memory_bytes"] == str(2**36)
 
 
 def test_the_pace_needs_two_tokens():

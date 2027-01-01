@@ -15,7 +15,16 @@ from fastapi.routing import APIRoute
 from fastapi.security import HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import generate_latest
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    Tag,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from starlette.datastructures import Headers, MutableHeaders
 
 from gateway import __version__
@@ -93,6 +102,12 @@ class ChatRequest(BaseModel):
     user: str | None = Field(default=None, max_length=256, exclude=True)
     stream: bool = False
     stream_options: dict[str, bool] | None = None
+
+    @field_validator("temperature", "stream", mode="before")
+    @classmethod
+    def null_is_not_sent(cls, value, field: ValidationInfo):
+        """OpenAI reads null as a parameter left out. The other fields default to None already."""
+        return cls.model_fields[field.field_name].default if value is None else value
 
     @model_validator(mode="after")
     def one_output_limit(self):

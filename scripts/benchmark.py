@@ -23,6 +23,7 @@ PROMPTS = [
     "Explain why a GPU inference service can run out of memory.",
     "Describe a safe rollback strategy for an inference model deployment.",
 ]
+CPUINFO = Path("/proc/cpuinfo")  # Linux
 
 
 def percentile(values, fraction):
@@ -40,6 +41,12 @@ def hardware():
     if platform.system() == "Darwin":
         for name, key in (("machdep.cpu.brand_string", "chip"), ("hw.memsize", "memory_bytes")):
             result[key] = subprocess.check_output(["sysctl", "-n", name], text=True).strip()
+    elif platform.system() == "Linux":
+        lines = CPUINFO.read_text().splitlines() if CPUINFO.exists() else []
+        named = [line for line in lines if line.startswith("model name")]
+        if named:  # an arm64 kernel gives only numbers for the parts of its chip
+            result["chip"] = named[0].partition(":")[2].strip()
+        result["memory_bytes"] = str(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
     return result
 
 

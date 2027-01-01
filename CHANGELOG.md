@@ -77,6 +77,14 @@ All notable changes to this project. The format follows [Keep a Changelog](https
   refuses a name that is no field, and the small-sample note looks at both reports.
 - `make report` says that concurrency 4 raises throughput only when the numbers show it, names the run that has no
   throughput, and the chart's title is the model and engine of its runs.
+- `temperature` and `stream` may be null, as every other optional field may; they were a 422.
+- Chart: the engine starts beside a Service named `vllm`, whose variables set `VLLM_PORT=tcp://...`. vLLM refuses to
+  start on that.
+- The benchmark records the chip and the memory of a Linux machine too. Two different ones passed for the same
+  hardware in `scripts/compare.py`.
+- `make report` describes a run on Linux as one, gives engine settings only of the runs they were noted for, and refuses
+  a report whose concurrency is not the one its name says.
+- `scripts/compare.py` says so when neither report names the model revision; both passed for the same one.
 
 ## [0.3.0] - 2026-12-16
 

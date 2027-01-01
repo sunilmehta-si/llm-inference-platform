@@ -47,6 +47,11 @@ def differences(before, after):
     return [field for field in SAME if ran[0].get(field) != ran[1].get(field)]
 
 
+def named(report) -> bool:
+    """Whether the report says which revision of the model ran; the benchmark's default does not."""
+    return report.get("model_revision") not in (None, "", "unrecorded")
+
+
 def compare(before, after) -> str:
     lines = ["| Measure | Before | After | Change |", "|---|---|---|---|"]
     ok = "successful_requests"
@@ -85,6 +90,8 @@ def main():
             "name these in --across if that is the comparison"
         )
     print(compare(before, after))
+    if not any(named(report) for report in (before, after)):
+        print("\nNeither report names the model revision (--model-revision): it may have changed.")
     if min(report["configuration"]["requests"] for report in (before, after)) < 100:
         print("\nA few requests from one run: repeat both before trusting a small change.")
 

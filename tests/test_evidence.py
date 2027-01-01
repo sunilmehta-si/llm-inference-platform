@@ -107,3 +107,52 @@ def test_what_is_said_of_the_waiting_line_is_in_its_reports():
         assert 0.4 < rise < 0.6  # "about half a second"
         for field in ("configuration", "hardware", "backend", "model_revision"):
             assert without[field] == line[field]
+
+
+def linux(report, **hardware):
+    system = "Linux-6.8.0-45-generic-x86_64-with-glibc2.39"
+    return report | {"hardware": {"os": system, "architecture": "x86_64", **hardware}}
+
+
+def test_a_run_on_linux_is_not_described_as_one_on_a_mac():
+    # "macOS 6.8.0" and "unified memory", or a KeyError when the report names no chip or memory.
+    named = {"chip": "AMD EPYC 9334", "memory_bytes": "134217728000"}
+    text = document([linux(report, **named) for report in recorded()])
+    assert text.startswith("# Measured GPU inference on AMD EPYC 9334\n")
+    assert "with **125 GiB memory** and Linux 6.8.0.\n" in text
+    assert "macOS" not in text and "unified" not in text
+    bare = [linux(report) for report in recorded()]
+    assert document(bare).startswith("# Measured GPU inference on x86_64\n")
+    assert "on 6 October 2026 with Linux 6.8.0.\n" in document(bare)
+    assert title(bare).startswith("x86_64 / Qwen2.5-7B-Instruct-4bit / ")
+
+
+def test_what_was_noted_of_the_engine_of_one_recording_is_not_said_of_another():
+    # Its settings and the GPU kernels it named at its start are in no report; the page gave those
+    # of the run of October for whatever engine and settings the runs had used.
+    noted = ("Engine settings: context 4096", "`Device(gpu, 0)`", "NAX prefill")
+    assert all(part in document(recorded()) for part in noted)
+    for changed in (0, 1):
+        reports = recorded()
+        reports[changed]["timestamp_utc"] = "2027-01-02T03:04:05+00:00"
+        text = document(reports)
+        assert not any(part in text for part in noted)
+        assert "The engine's settings are not in the reports" in text
+        assert "**Interpretation:** " in text and "\n\n\n" not in text
+
+
+def test_a_report_of_another_load_than_its_name_says_is_refused(tmp_path, monkeypatch):
+    # Recorded without --concurrency 4 it is a second run of one at a time: the chart called it
+    # "Concurrency 4", and the page could draw its conclusion on four concurrent requests from it.
+    monkeypatch.setattr("scripts.report.ROOT", tmp_path)
+    reports = {1: recorded_as(1), 4: recorded_as(4)}
+    for load in (1, None):  # None is what a run with --rate has
+        reports[4]["configuration"]["concurrency"] = load
+        for name, report in reports.items():
+            (tmp_path / f"mac-concurrency-{name}.json").write_text(json.dumps(report))
+        with pytest.raises(SystemExit, match="mac-concurrency-4.json is not of a run with"):
+            recorded()
+
+
+def recorded_as(name):
+    return json.loads((ROOT / f"benchmarks/mac-concurrency-{name}.json").read_text())
