@@ -16,6 +16,10 @@ from gateway.protocol import StreamMonitor
 
 logger = logging.getLogger("gateway")
 OUTCOMES = ("success", "error", "refused", "cancelled")  # of a Call
+REJECTIONS = (
+    *("auth", "body_size", "body_timeout", "invalid", "model", "output_limit"),
+    *("capacity", "client_capacity", "rate", "tokens", "left_queue"),
+)
 
 
 def log_to_stderr():
@@ -27,8 +31,16 @@ def log_to_stderr():
     logger.setLevel(logging.INFO)
 
 
+def reaching(seconds: float, buckets: tuple) -> tuple:
+    """The buckets, and more of them up to `seconds`, the longest time there can be: what is over
+    the last bucket is shown as that bucket, however long it took."""
+    while buckets[-1] < seconds:
+        buckets += (min(2 * buckets[-1], seconds),)
+    return buckets
+
+
 class Telemetry:
-    def __init__(self):
+    def __init__(self, deadline: float = 120, longest_wait: float = 0):
         self.registry = registry = CollectorRegistry()
 
         def counter(name, text, *labels):
@@ -43,6 +55,8 @@ class Telemetry:
             # after a start would be in no rate() or increase(), and the alert counts those.
             self.requests.labels(outcome)
         self.rejected = counter("llm_rejected_total", "Rejected requests", "reason")
+        for reason in REJECTIONS:  # from zero too, for the alert on capacity
+            self.rejected.labels(reason)
         self.completion_tokens = counter("llm_completion_tokens_total", "Backend-reported tokens")
         self.prompt_tokens = counter("llm_prompt_tokens_total", "Backend-reported prompt tokens")
         self.backend_errors = counter(
@@ -54,13 +68,13 @@ class Telemetry:
         self.duration = histogram(
             "llm_request_duration_seconds",
             "Request duration",
-            (0.1, 0.5, 1, 2, 5, 10, 30, 60, 120),
+            reaching(deadline, (0.1, 0.5, 1, 2, 5, 10, 30, 60, 120)),
             "mode",
         )
         self.ttft = histogram(
             "llm_ttft_seconds",
             "Time to first content in a stream",
-            (0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30),
+            reaching(deadline, (0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30)),
         )
         self.per_token = histogram(
             "llm_time_per_output_token_seconds",
@@ -70,7 +84,7 @@ class Telemetry:
         self.queue_seconds = histogram(
             "llm_queue_seconds",
             "Time a request waited for a slot, given one or not",
-            (0.01, 0.1, 0.5, 1, 2, 5, 10, 30, 60),
+            reaching(longest_wait, (0.01, 0.1, 0.5, 1, 2, 5, 10, 30, 60)),
         )
 
         build = Gauge("llm_build_info", "Always 1", ["version"], registry=registry)

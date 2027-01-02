@@ -1,9 +1,13 @@
 """What /metrics says after a request."""
 
+import re
+from pathlib import Path
+
 import httpx
 import pytest
 from support import DONE, HELLO, PAYLOAD, STREAM, USAGE, backend, chat, metric, serve, sse
 
+import gateway
 from gateway.protocol import StreamMonitor
 from gateway.telemetry import Call, Telemetry
 
@@ -35,6 +39,41 @@ def test_every_outcome_is_counted_from_zero():
         chat(c)
         assert metric(c, 'llm_requests_total{outcome="success"}') == 1
         assert c.get("/metrics").text.count("llm_requests_total{") == len(outcomes)
+
+
+def test_every_reason_for_a_rejection_is_counted_from_zero():
+    # As with the outcomes: a burst refused just after a start went from absent to sixty, which is
+    # in no rate(), and InferenceCapacityRejections said nothing.
+    code = "".join(p.read_text() for p in Path(gateway.__file__).parent.glob("*.py"))
+    given = set(
+        re.findall(r'rejected\.labels\("(\w+)"\)|Rejected\("(\w+)"|refuse\(\d+, "(\w+)"', code)
+    )
+    reasons = {name for names in given for name in names if name}
+    assert {"auth", "body_size", "capacity", "tokens"} < reasons
+    with serve() as c:
+        for reason in reasons:
+            assert metric(c, f'llm_rejected_total{{reason="{reason}"}}') == 0, reason
+        assert c.get("/metrics").text.count("llm_rejected_total{") == len(reasons)
+
+
+def tops(client, name):
+    """The upper ends of a histogram's buckets, without +Inf."""
+    found = re.findall(name + r'_bucket{le="([\d.]+)"', client.get("/metrics").text)
+    return [float(end) for end in found]
+
+
+def test_times_have_buckets_up_to_the_longest_they_can_be():
+    # A quantile over the last bucket is shown as that bucket: under the default deadline of 120 s
+    # a p95 to the first token of 100 s was 30 s on the dashboard.
+    with serve() as c:
+        chat(c)
+        assert tops(c, "llm_ttft_seconds")[-3:] == [30, 60, 120]
+        assert tops(c, "llm_request_duration_seconds")[-1] == 120
+    with serve(request_timeout=300, max_queued=1, queue_timeout=90) as c:
+        chat(c)
+        assert tops(c, "llm_ttft_seconds")[-4:] == [60, 120, 240, 300]
+        assert tops(c, "llm_request_duration_seconds")[-3:] == [120, 240, 300]
+        assert tops(c, "llm_queue_seconds")[-2:] == [60, 90]
 
 
 def test_the_pace_of_a_stream_leaves_out_the_wait_for_its_first_token():

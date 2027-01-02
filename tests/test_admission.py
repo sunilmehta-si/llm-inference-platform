@@ -5,7 +5,7 @@ import time
 
 import httpx
 import pytest
-from support import HEADERS, HELLO, PAYLOAD, STREAM, aserve, chat, metric, serve, sse
+from support import HEADERS, HELLO, PAYLOAD, STREAM, aserve, backend, chat, metric, serve, sse
 from test_server import raw_request, running, until
 
 from gateway.admission import Admission, Rejected
@@ -234,6 +234,21 @@ async def test_a_rate_refusal_is_told_at_once_not_waited_for():
     with pytest.raises(Rejected) as caught:
         await waiting
     assert caught.value.reason == "rate" and admission.active == 0
+
+
+async def test_a_request_in_line_waits_until_the_one_before_it_is_charged():
+    # The slot was handed on before its cost was taken off, so the next request in line from the
+    # same key was let in on a budget that was already spent.
+    async def slow(request):
+        await asyncio.sleep(0.05)
+        return backend(request)
+
+    async with aserve(slow, max_inflight=1, max_queued=1, tokens_per_minute=8) as c:
+        answers = await asyncio.gather(chat(c), chat(c))  # the backend reports 7 + 2
+        assert sorted(answer.status_code for answer in answers) == [200, 429]
+        refused = max(answers, key=lambda answer: answer.status_code)
+        assert refused.json()["error"]["code"] == "token_budget"
+        assert "llm_inflight 0.0" in (await c.get("/metrics")).text
 
 
 async def test_a_slot_that_comes_just_as_the_wait_runs_out_is_not_lost():
