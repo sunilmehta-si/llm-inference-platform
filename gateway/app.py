@@ -483,13 +483,14 @@ def create_app(settings: Settings | None = None, transport=None):
                 if upstream is not None:
                     await upstream.aclose()
             finally:
-                admission.leave(key)
                 spent = call.prompt_tokens + call.completion_tokens
                 if generating and not spent:
                     # No usage came, because the client left or the stream broke: charge the most it
                     # could have cost, so hanging up before the end is not a way round the budget.
                     spent = max_tokens
+                # Before the slot goes: the next in line may be of the same key, on the same budget.
                 admission.spend(key, spent)
+                admission.leave(key)
                 call.end()
 
         try:
