@@ -12,6 +12,9 @@ def decoded(data: bytes):
         raise ValueError("JSON nested too deep") from None
 
 
+MOST_TOKENS = 2**53  # a count over this is no count, and a far larger one is no float either
+
+
 def as_dict(value) -> dict:
     return value if isinstance(value, dict) else {}
 
@@ -23,7 +26,7 @@ def as_list(value) -> list:
 def reported(message: dict, field: str) -> int:
     """A token count from a response's `usage`, or 0 when the backend reported no usable one."""
     count = as_dict(message.get("usage")).get(field)
-    return count if type(count) is int and count >= 0 else 0
+    return count if type(count) is int and 0 <= count <= MOST_TOKENS else 0
 
 
 class StreamMonitor:

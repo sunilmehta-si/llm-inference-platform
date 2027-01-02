@@ -27,7 +27,10 @@ def test_json_nested_too_deep_to_read_is_a_502_and_not_ready():
         assert (ready.status_code, ready.json()) == (503, {"status": "backend_unavailable"})
 
 
-@pytest.mark.parametrize("usage", ["null", "[]", '{"completion_tokens": "9"}', "4"])
+@pytest.mark.parametrize(
+    "usage",
+    ["null", "[]", '{"completion_tokens": "9"}', "4", '{"completion_tokens": 1' + "0" * 400 + "}"],
+)
 def test_odd_usage_does_not_lose_the_answer(usage):
     body = '{"choices": [{"message": {"content": "hi"}}], "usage": ' + usage + "}"
     with serve(lambda r: httpx.Response(200, text=body)) as c:
