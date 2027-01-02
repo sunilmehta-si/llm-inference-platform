@@ -1,11 +1,13 @@
 """What /metrics says after a request."""
 
 import re
+from pathlib import Path
 
 import httpx
 import pytest
 from support import DONE, HELLO, PAYLOAD, STREAM, USAGE, backend, chat, metric, serve, sse
 
+import gateway
 from gateway.protocol import StreamMonitor
 from gateway.telemetry import Call, Telemetry
 
@@ -37,6 +39,21 @@ def test_every_outcome_is_counted_from_zero():
         chat(c)
         assert metric(c, 'llm_requests_total{outcome="success"}') == 1
         assert c.get("/metrics").text.count("llm_requests_total{") == len(outcomes)
+
+
+def test_every_reason_for_a_rejection_is_counted_from_zero():
+    # As with the outcomes: a burst refused just after a start went from absent to sixty, which is
+    # in no rate(), and InferenceCapacityRejections said nothing.
+    code = "".join(p.read_text() for p in Path(gateway.__file__).parent.glob("*.py"))
+    given = set(
+        re.findall(r'rejected\.labels\("(\w+)"\)|Rejected\("(\w+)"|refuse\(\d+, "(\w+)"', code)
+    )
+    reasons = {name for names in given for name in names if name}
+    assert {"auth", "body_size", "capacity", "tokens"} < reasons
+    with serve() as c:
+        for reason in reasons:
+            assert metric(c, f'llm_rejected_total{{reason="{reason}"}}') == 0, reason
+        assert c.get("/metrics").text.count("llm_rejected_total{") == len(reasons)
 
 
 def tops(client, name):

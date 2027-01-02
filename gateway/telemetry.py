@@ -16,6 +16,10 @@ from gateway.protocol import StreamMonitor
 
 logger = logging.getLogger("gateway")
 OUTCOMES = ("success", "error", "refused", "cancelled")  # of a Call
+REJECTIONS = (
+    *("auth", "body_size", "body_timeout", "invalid", "model", "output_limit"),
+    *("capacity", "client_capacity", "rate", "tokens", "left_queue"),
+)
 
 
 def log_to_stderr():
@@ -51,6 +55,8 @@ class Telemetry:
             # after a start would be in no rate() or increase(), and the alert counts those.
             self.requests.labels(outcome)
         self.rejected = counter("llm_rejected_total", "Rejected requests", "reason")
+        for reason in REJECTIONS:  # from zero too, for the alert on capacity
+            self.rejected.labels(reason)
         self.completion_tokens = counter("llm_completion_tokens_total", "Backend-reported tokens")
         self.prompt_tokens = counter("llm_prompt_tokens_total", "Backend-reported prompt tokens")
         self.backend_errors = counter(
