@@ -290,7 +290,7 @@ class SlotStream(StreamingResponse):
 
 def create_app(settings: Settings | None = None, transport=None):
     settings = settings or Settings.from_env()
-    telemetry = Telemetry()
+    telemetry = Telemetry(settings.request_timeout, settings.queue_timeout)
     rejected = telemetry.rejected
     keys = Keys(
         settings.api_key,
