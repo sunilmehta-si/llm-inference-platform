@@ -85,6 +85,14 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - `make report` describes a run on Linux as one, gives engine settings only of the runs they were noted for, and refuses
   a report whose concurrency is not the one its name says.
 - `scripts/compare.py` says so when neither report names the model revision; both passed for the same one.
+- **The latency histograms reach the deadline.** Time to the first token ended at 30 s and a request's duration at 120 s,
+  whatever `REQUEST_TIMEOUT_SECONDS` was, so a p95 of 100 s to the first token was shown as 30 s. Buckets are added up to
+  the deadline, and for the wait in line up to `QUEUE_TIMEOUT_SECONDS`; the ones there were stay.
+- `llm_rejected_total` has every reason from the start, at zero. A burst refused just after a start was in no `rate()`, and
+  `InferenceCapacityRejections` stayed silent.
+- With `MAX_QUEUED`, the next request in line is let in after the one before it is charged. The next one of the same key
+  passed on a token budget that was already spent.
+- A token count in `usage` too large to be one is read as none. It was a 500, and the answer was lost.
 
 ## [0.3.0] - 2026-12-16
 
